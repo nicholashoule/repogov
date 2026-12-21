@@ -144,8 +144,8 @@ generated `_agent_hints` block) are metadata and are ignored, as is a top-level
 | `warning_threshold` | `85` | Percent of a limit at which WARN begins (`85` or `"85%"`) |
 | `skip_dirs` | `.git`, `vendor`, `workflows` | Directory names never entered |
 | `include_exts` | `.md`, `.mdc` | Extensions scanned; `[]` scans everything |
-| `rules` | agent rule globs | Glob line limits, first match wins |
-| `max_bytes` | `AGENTS.md`, `GEMINI.md`, `.agents/rules/*.md` | Glob byte limits |
+| `rules` | agent rule globs | Glob line limits, first match wins; checked before the built-in rules (`[]` opts out of them) |
+| `max_bytes` | `AGENTS.md`, `GEMINI.md`, `.agents/rules/*.md` | Glob byte limits; checked before the built-in ones (`[]` disables) |
 | `files` | agent instruction files | Exact-path line limits; `0` exempts |
 | `descriptive_names`, `skip_frontmatter`, `init_always_create`, `init_include_files`, `init_exclude_files` | off / empty | Init and layout options; see [docs/cli.md](docs/cli.md#configuration-keys) |
 
@@ -223,10 +223,20 @@ files with missing or invalid frontmatter or nested below the flat rules directo
 
 ### Limit Resolution Order
 
-1. Per-file override (`files` map, exact match)
-2. First matching glob rule (`rules` array, in order)
-3. `default` value (falls back to the built-in default if zero; see [Configuration](#configuration))
-4. A limit of 0 exempts the file (status = SKIP); its lines are still counted and the reason is shown
+The built-in limits are a layer under yours, never a replacement. For each file the
+first match wins:
+
+1. Your `files` entry (exact path)
+2. Your first matching `rules` glob
+3. A built-in `files` entry
+4. The first matching built-in rule
+5. `default` (falls back to the built-in default if zero; see [Configuration](#configuration))
+
+So a rule you write outranks every built-in limit, and an agent's built-in rules still
+govern its own directory when your `rules` cover only another agent; adding an agent
+never requires editing the config. `"rules": []` opts out of the built-in rules
+(`"max_bytes": []` likewise for byte limits). A limit of 0 exempts the file (status =
+SKIP); its lines are still counted and the reason is shown.
 
 ## Public API
 

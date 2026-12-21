@@ -40,8 +40,9 @@ func TestLoadConfig_ValidFile(t *testing.T) {
 	if cfg.WarningThreshold != 90 {
 		t.Errorf("WarningThreshold = %d, want 90", cfg.WarningThreshold)
 	}
-	if len(cfg.Rules) != 1 {
-		t.Errorf("Rules count = %d, want 1", len(cfg.Rules))
+	// The user's rule comes first; the built-in rules are layered after it.
+	if len(cfg.Rules) < 2 || cfg.Rules[0].Glob != "*.md" || *cfg.Rules[0].Limit != 1000 {
+		t.Errorf("Rules = %+v, want the user's {*.md 1000} first, then the built-in rules", cfg.Rules)
 	}
 	if cfg.Files["README.md"] != 1200 {
 		t.Errorf("Files[README.md] = %d, want 1200", cfg.Files["README.md"])
@@ -379,8 +380,8 @@ files:
 	if len(cfg.SkipDirs) != 2 {
 		t.Errorf("SkipDirs count = %d, want 2", len(cfg.SkipDirs))
 	}
-	if len(cfg.Rules) != 1 || cfg.Rules[0].Glob != "*.md" || cfg.Rules[0].Limit == nil || *cfg.Rules[0].Limit != 200 {
-		t.Errorf("Rules = %+v, want [{*.md 200}]", cfg.Rules)
+	if len(cfg.Rules) < 2 || cfg.Rules[0].Glob != "*.md" || cfg.Rules[0].Limit == nil || *cfg.Rules[0].Limit != 200 {
+		t.Errorf("Rules = %+v, want the user's {*.md 200} first, then the built-in rules", cfg.Rules)
 	}
 	if cfg.Files["README.md"] != 1200 {
 		t.Errorf("Files[README.md] = %d, want 1200", cfg.Files["README.md"])

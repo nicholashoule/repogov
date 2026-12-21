@@ -37,7 +37,7 @@ const defaultAgentHints = `  "_agent_hints": {
       "warning_threshold": "Percent of a limit where WARN starts (85 or \"85%\").",
       "skip_dirs": "Directories never scanned.",
       "include_exts": "Extensions scanned; [] scans all.",
-      "rules": "Line limits by glob; first match wins; 0 exempts.",
+      "rules": "Line limits by glob, checked before the built-in rules (never copy those in); 0 exempts.",
       "max_bytes": "Byte limits by glob; some agents truncate large files.",
       "files": "Per-file line limits; 0 exempts."
     }

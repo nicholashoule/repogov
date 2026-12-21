@@ -367,12 +367,12 @@ the README's [Configuration](../README.md#configuration) table.
 | Key | Type | Description |
 |-----|------|-------------|
 | `language` | string | Prose language (BCP 47 tag) stated in scaffolded agent files. A missing or empty value means `en-US`; set another tag to change it. Unknown tags are a `validate` warning. See [Prose Language](#prose-language). |
-| `max_bytes` | object[] | Glob-based byte limits (`glob`, `limit`), first match wins; checked in addition to line limits. `[]` disables. |
+| `max_bytes` | object[] | Glob-based byte limits (`glob`, `limit`), first match wins; checked in addition to line limits. Yours are checked before the built-in ones; `[]` disables byte limits. |
 | `default` | int | Global fallback line limit when no per-file or glob rule matches. |
 | `warning_threshold` | int or string | Percentage of the limit at which PASS becomes WARN. Accepts bare int or percent string. |
 | `include_exts` | string[] | File extensions to scan. Empty array scans all types. |
 | `skip_dirs` | string[] | Directory names to skip during walks. |
-| `rules` | object[] | Glob-based limit rules (`glob`, `limit`). First match wins. |
+| `rules` | object[] | Glob-based limit rules (`glob`, `limit`). First match wins; yours are checked before the built-in rules, and `[]` opts out of those. See [Limit Resolution Order](../README.md#limit-resolution-order). |
 | `files` | map[string]int | Per-file limit overrides. Key is repo-relative path (forward slashes). Limit `0` exempts. |
 | `init_always_create` | bool | Seed default template files into existing non-empty directories. CLI `-seed` sets this at runtime. |
 | `descriptive_names` | bool | Use `*.instructions.md` naming convention for seeded files. CLI `-descriptive` overrides this. |

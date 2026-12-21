@@ -129,11 +129,16 @@ type Config struct {
 	SkipDirs []string `json:"skip_dirs"`
 
 	// Rules are glob-based limit rules evaluated in order. The first
-	// matching rule wins.
+	// matching rule wins. [LoadConfig] appends the built-in rules after the
+	// user's (skipping globs the user already lists), so the user's rules
+	// win where both match; a nil list means the built-ins only, and an
+	// explicit empty list ([]) means no glob rules.
 	Rules []Rule `json:"rules"`
 
 	// Files maps repo-relative paths (forward slashes) to per-file
-	// limits. A limit of 0 exempts the file from checking.
+	// limits. A limit of 0 exempts the file from checking. [LoadConfig]
+	// adds the built-in entries for paths the user's files and rules do not
+	// already cover.
 	Files map[string]int `json:"files"`
 
 	// MaxBytes are glob-based byte-size limits, evaluated in order (first
@@ -141,8 +146,9 @@ type Config struct {
 	// truncate or drop instruction files by size rather than line count
 	// (e.g. Antigravity truncates rule files over 24,000 bytes), so a file
 	// inside its line limit can still be cut off. Rule.Limit is in bytes;
-	// 0 or nil means no byte limit. Exact paths work as globs. A nil list
-	// means the defaults; an explicit empty list ([]) means no byte limits
+	// 0 or nil means no byte limit. Exact paths work as globs. [LoadConfig]
+	// appends the built-in byte rules after the user's, as for Rules. A nil
+	// list means the defaults; an explicit empty list ([]) means no byte limits
 	// and survives SaveConfig (no omitempty: it would drop the [] and the
 	// reload would restore the defaults).
 	MaxBytes []Rule `json:"max_bytes"`

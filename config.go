@@ -24,7 +24,10 @@ var configNames = []string{
 // LoadConfig reads a configuration file from path and returns a [Config].
 // JSON and YAML formats are supported, detected by file extension
 // (.yaml/.yml for YAML, everything else as JSON). Missing fields are
-// filled from [DefaultConfig]. If the file does not exist, [DefaultConfig]
+// filled from [DefaultConfig], and the built-in limits are layered under the
+// user's: the user's files, the user's rules, the built-in files, the
+// built-in rules, then default (see [Config.Rules]). If the file does not
+// exist, [DefaultConfig]
 // is returned with a nil error, making configuration optional for callers.
 // A symlink or special file is refused without being read, as is a file
 // over 4 MiB: the config may come from an untrusted pull request, and a
@@ -72,24 +75,69 @@ func LoadConfig(path string) (Config, error) {
 	if cfg.IncludeExts == nil {
 		cfg.IncludeExts = def.IncludeExts
 	}
-	if cfg.Rules == nil {
+	// The built-in limits are a layer under the user's, never a replacement.
+	// ResolveLimit consults, first match wins: the user's files, the user's
+	// rules, the built-in files, the built-in rules, then default. So an
+	// agent's built-in rules still govern its own directory when the config
+	// lists rules only for another agent, and nothing has to be written to
+	// the config to add an agent. An omitted list means the built-ins only;
+	// an explicit empty list ([]) opts out of the built-in rules entirely.
+	userRules := cfg.Rules
+	switch {
+	case cfg.Rules == nil:
 		cfg.Rules = def.Rules
+	case len(cfg.Rules) > 0:
+		cfg.Rules = appendMissingRules(cfg.Rules, def.Rules)
 	}
-	if cfg.MaxBytes == nil {
+	switch {
+	case cfg.MaxBytes == nil:
 		cfg.MaxBytes = def.MaxBytes
+	case len(cfg.MaxBytes) > 0:
+		cfg.MaxBytes = appendMissingRules(cfg.MaxBytes, def.MaxBytes)
 	}
-	// Merge default file entries; user entries take precedence.
+	// Built-in file entries join the user's, unless the user already lists
+	// the path or one of the user's rules matches it: a rule the user wrote
+	// outranks a built-in per-file limit.
 	if cfg.Files == nil {
-		cfg.Files = def.Files
-	} else {
-		for k, v := range def.Files {
-			if _, ok := cfg.Files[k]; !ok {
-				cfg.Files[k] = v
-			}
+		cfg.Files = make(map[string]int, len(def.Files))
+	}
+	for k, v := range def.Files {
+		if _, ok := cfg.Files[k]; ok || anyRuleMatches(userRules, k) {
+			continue
 		}
+		cfg.Files[k] = v
 	}
 
 	return cfg, nil
+}
+
+// appendMissingRules returns the user's rules followed by each built-in rule
+// whose glob the user does not already list. The user's rules come first, so
+// they win wherever both match (first match wins), and their indices -- which
+// messages cite as rules[i] -- are unchanged.
+func appendMissingRules(user, builtin []Rule) []Rule {
+	have := make(map[string]bool, len(user))
+	out := make([]Rule, 0, len(user)+len(builtin))
+	for _, r := range user {
+		have[r.Glob] = true
+		out = append(out, r)
+	}
+	for _, r := range builtin {
+		if !have[r.Glob] {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+// anyRuleMatches reports whether any of rules matches path.
+func anyRuleMatches(rules []Rule, path string) bool {
+	for _, r := range rules {
+		if ruleGlobMatches(r.Glob, path) {
+			return true
+		}
+	}
+	return false
 }
 
 // decodeConfigJSON decodes a JSON config into cfg strictly: an unknown
