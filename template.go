@@ -4,6 +4,7 @@ import (
 	"embed"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"text/template"
 )
@@ -35,6 +36,41 @@ func mustRenderTemplate(name string, data any) string {
 		panic(fmt.Sprintf("repogov: template render error %q: %v", name, err))
 	}
 	return b.String()
+}
+
+// refuseSymlinkedDirs returns an error when any existing path component
+// strictly below root, down to and including each of dirs, is a symlink, a
+// junction or anything else that is not a plain directory. O_EXCL in
+// [writeNewFile] protects only the last component; without this check a
+// planted link such as .claude -> ~/.claude would make init seed files
+// outside the repository. Components that do not exist yet are fine: they
+// are created as real directories. root itself may be a link.
+func refuseSymlinkedDirs(root string, dirs ...string) error {
+	for _, dir := range dirs {
+		rel, err := filepath.Rel(root, dir)
+		if err != nil || rel == "." {
+			continue
+		}
+		if rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return fmt.Errorf("%s is outside the repository root; not written", dir)
+		}
+		cur := root
+		for _, part := range strings.Split(rel, string(filepath.Separator)) {
+			cur = filepath.Join(cur, part)
+			info, err := os.Lstat(cur)
+			if os.IsNotExist(err) {
+				break
+			}
+			if err != nil {
+				return err
+			}
+			if m := info.Mode(); m&(os.ModeSymlink|os.ModeIrregular) != 0 || !m.IsDir() {
+				shown, _ := filepath.Rel(root, cur)
+				return fmt.Errorf("%s is a symlink or not a plain directory; init does not write through it (files would land outside the repository) -- replace it with a real directory", filepath.ToSlash(shown))
+			}
+		}
+	}
+	return nil
 }
 
 // writeNewFile creates path with data and fails if anything already exists

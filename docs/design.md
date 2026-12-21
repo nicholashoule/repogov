@@ -38,10 +38,7 @@ format.go         -- Summary, Passed, LayoutSummary, LayoutPassed
 init.go           -- InitLayout, InitLayoutAll, InitLayoutWithConfig, InitLayoutAllWithConfig
 layout.go         -- LayoutSchema, LayoutResult, CheckLayout, CheckLayoutContext
 pitfalls.go       -- CheckAgentPitfalls: files an agent would silently ignore
-presets.go        -- DefaultCopilotLayout, DefaultCursorLayout, DefaultWindsurfLayout,
-                     DefaultClaudeLayout, DefaultKiroLayout, DefaultGeminiLayout,
-                     DefaultContinueLayout, DefaultClineLayout, DefaultRooCodeLayout,
-                     DefaultJetBrainsLayout, DefaultZedLayout, DefaultGitLabLayout, DefaultRootLayout
+presets.go        -- Default*Layout: one preset per AI agent and repository platform
 scaffold.go       -- File creators, AGENTS.md (marked Context section, AgentsMdContextStatus),
                      config scaffolding, instruction seeding
 settings.go       -- Read-only audit of agent settings files
@@ -99,11 +96,7 @@ stems are created during init.
 
 ### Limit Resolution Order
 
-1. Per-file override (`files` map, exact match)
-2. First matching glob rule (`rules` array, in order)
-3. `default` value (falls back to the built-in 500 if zero)
-
-A limit of 0 exempts the file from checking (status = SKIP). Its lines are still counted, and `Action` names the entry that exempts it.
+See [Limit Resolution Order](../README.md#limit-resolution-order) in the README.
 
 ## Layout Schemas
 
@@ -118,54 +111,29 @@ in every file within the directory (e.g. `applyTo` for Copilot instructions).
 `Config.SkipFrontmatter` disables this validation globally; `StripFrontmatter()`
 returns a copy of a schema with all frontmatter requirements cleared.
 
-Presets are provided for Copilot, Cursor, Windsurf, Claude, Kiro, Gemini CLI,
-Continue, Cline, Roo Code, JetBrains AI Assistant, GitLab, and the repository
-root; custom schemas can be constructed programmatically.
+Presets are provided for each supported AI agent and repository platform
+(`Default*Layout` in `presets.go`, listed in the README's
+[Public API](../README.md#public-api)); custom schemas can be constructed
+programmatically.
 
 File-only schemas (e.g., Gemini, where `Root == "."` and `Dirs` is empty)
 use a short-circuit path in `CheckLayoutContext`: only Required/Optional file
 existence is checked; directory walking is skipped entirely to avoid false
 unexpected-file results at the repository root.
 
-`root` is intentionally excluded from the `all` expansion — root layout
-is project-structure-specific and would generate unexpected-file noise for
-projects with non-standard top-level directories.
+`-agent all` expands to the AI agents only. `root` is a repository platform:
+it runs with `-platform root` or `-platform all`, because the root layout is
+project-structure-specific and would add unexpected-file noise to every agent run.
 
-## Status Classification
+## Status Classification and CLI
 
-| Status | Meaning |
-|--------|---------|
-| PASS   | File within limit or layout rule satisfied |
-| WARN   | File at/above warning percentage threshold |
-| FAIL   | File over limit or required item missing |
-| SKIP   | File exempt (limit=0) or extension-filtered |
-| INFO   | Optional layout item present |
-
-## CLI
-
-```
-repogov [flags] <limits|layout|init|update-config|validate|all|version> [flags]
-
-Flags (accepted before or after the subcommand):
-  -config       Path to JSON/YAML config (default: auto-discovered; a given path must exist)
-  -root         Repository root (default: . resolved to the git root; a given -root is used as is)
-  -exts         Extension filter (e.g., .go,.md)
-  -agent        AI agent preset: copilot, cursor, windsurf, claude, kiro, gemini,
-                continue, cline, roocode, jetbrains, zed, or all
-  -platform     Repository platform preset: github, gitlab, bitbucket, root, all, or auto
-  -descriptive  Use *.instructions.md naming (overrides config descriptive_names)
-  -seed         Seed missing files into existing dirs (init only)
-  -language     Prose language tag (init and update-config only; default en-US)
-  -quiet        Exit code only
-  -json         JSON output
-
-Exit codes: 0 pass, 1 a check failed, 2 usage or config error.
-```
+Statuses are defined in the README's [Status Codes](../README.md#status-codes);
+the CLI (subcommands, flags, exit codes, JSON output) in [cli.md](cli.md).
 
 ## Constraints
 
 - Zero external dependencies (stdlib only)
-- Go 1.24+
+- The minimum Go version is the one in `go.mod`
 - Cross-platform (Windows, Linux, macOS)
 - Auditing is read-only. `init` creates missing files and never overwrites
   existing ones, with one opt-in exception: in an AGENTS.md that carries the

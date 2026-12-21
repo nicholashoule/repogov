@@ -1000,6 +1000,15 @@ func runValidate(root, configPath string, quiet, jsonOut bool, stdout, stderr io
 	}
 
 	violations := repogov.ValidateConfig(cfg)
+	// The hints steer AI agents, so a changed block (outdated, or edited in
+	// a pull request) is worth a look; it is a warning, never a failure.
+	if modified, err := repogov.ConfigHintsModified(cfgPath); err == nil && modified {
+		violations = append(violations, repogov.Violation{
+			Field:    "_agent_hints",
+			Severity: "warning",
+			Message:  "differs from the block this repogov version writes (outdated, or edited); review the change, then run 'repogov update-config' to restore it",
+		})
+	}
 	// Only errors fail, in every output mode; warnings never change the exit.
 	exit := 0
 	for _, v := range violations {
@@ -1174,6 +1183,15 @@ func runUpdateConfig(root, configPath, language string, quiet bool, stdout, stde
 		if cfgPath == "" {
 			fmt.Fprintln(stderr, "No config file found. Run 'repogov init' to create one.")
 			return 2
+		}
+		// A discovered config sits at the root or in .github/. Never write
+		// through a symlinked .github: the update would land outside the repo.
+		if dir := filepath.Dir(cfgPath); filepath.Clean(dir) != filepath.Clean(root) {
+			if info, err := os.Lstat(dir); err == nil && (info.Mode()&(os.ModeSymlink|os.ModeIrregular) != 0 || !info.IsDir()) {
+				fmt.Fprintf(stderr, "error updating %s: %s is a symlink or not a plain directory; not written -- replace it with a real directory\n",
+					filepath.ToSlash(filepath.Base(dir)+"/"+filepath.Base(cfgPath)), filepath.Base(dir))
+				return 2
+			}
 		}
 	} else if !isAbsolute(cfgPath) {
 		cfgPath = filepath.Join(root, cfgPath)

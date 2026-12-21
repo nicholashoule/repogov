@@ -10,7 +10,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Security
 
 - **`LoadConfig` refuses a config that is a symlink, a special file or over 4 MiB**, without reading it. It used `os.ReadFile`, so a pull request could link the config to a secrets file and the YAML parse error, which quotes the offending line, printed the secret to the CI log. `FindConfig` uses `Lstat`, so such a config is found and refused rather than skipped. A symlinked config is no longer supported: copy it instead
-- `.claude/settings.json` over 1 MiB is refused unread (WARN), like the other agent files: its rule audit is pairwise, so a large allow list stalled the check for minutes
+- **`init` refuses to write through a symlinked directory.** `O_EXCL` guarded only the file itself, so a planted `.claude -> ~/.claude` (or a symlinked `.claude/rules`) made `init` seed files outside the repository. `init` now fails before its first write, naming the link; `update-config` likewise refuses a discovered config in a symlinked `.github/`
+- **`validate` warns when `_agent_hints` differs from the current block** (outdated, or edited, e.g. in a pull request to steer agents); `repogov update-config` restores it. A config without the block is not flagged. New `ConfigHintsModified(path)`
+- `.claude/settings.json` over 1 MiB is refused unread (WARN), like the other agent files; the redundant-rule audit is now indexed rather than pairwise, so a large allow list no longer stalls the check (same findings, same order)
 - `scripts/hooks/pre-commit.go` formats only staged Go files: it scanned the whole tree, so an unformatted untracked file was staged into the commit, and names went to `gofmt` without `--`, so a file named `-cpuprofile=x.go` was read as a flag. A partially staged file is no longer touched; its staged content must already be formatted
 - `scripts/hooks/pre-commit` runs demojify `v1.4.0` (was `v0.10.0`); v1.3.0 fixed quadratic-time scanning of crafted input
 
@@ -24,6 +26,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `validate` exits `1` only on errors in every mode: with `-json` or `-q`, a warning alone exited `1` (and `-json` reported `"valid": false`). `-json` prints `"violations": []`, never `null`
 - Scaffolded rules `README.md` files no longer start with a blank line
+- `init` creates files and lists them (`init -json` included) in the same order on every run; it iterated maps
+- A multi-agent `init -descriptive` writes `"descriptive_names": true`, matching the `*.instructions.md` files it seeds
+- Docs match the code: `docs/cli.md` JSON Output describes the real output (field-name keys for `limits`/`layout`, the two documents of `all -json`, the object or array of `init -json`); `docs/git-hooks.md` describes the current hook and its output; `docs/design.md` links to the README and `docs/cli.md` instead of repeating them; README examples, Development targets and Public API table are corrected. Defaults are listed once, in the README Configuration table
 
 ## [v0.9.0]
 
@@ -116,17 +121,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Codex: `.codex/rules/*.rules` (Starlark command-execution policy, trusted projects only) documented from the vendor rules page
 - Primary-source follow-up: Bitbucket `.bitbucket/CODEOWNERS` confirmed; Codex hooks (`.codex/hooks.json`) and custom agents (`.codex/agents/*.toml`) paths confirmed; Windsurf rename to Devin Desktop confirmed on vendor docs
 
+Earlier releases are described on the [GitHub releases](https://github.com/nicholashoule/repogov/releases) page.
+
 [Unreleased]: https://github.com/nicholashoule/repogov/compare/v0.9.0...HEAD
 [v0.9.0]: https://github.com/nicholashoule/repogov/compare/v0.8.0...v0.9.0
-[v0.8.0]: https://github.com/nicholashoule/repogov/compare/v0.7.2...v0.8.0
-[v0.7.2]: https://github.com/nicholashoule/repogov/compare/v0.7.1...v0.7.2
-[v0.7.1]: https://github.com/nicholashoule/repogov/compare/v0.7.0...v0.7.1
-[v0.7.0]: https://github.com/nicholashoule/repogov/compare/v0.6.1...v0.7.0
-[v0.6.1]: https://github.com/nicholashoule/repogov/compare/v0.6.0...v0.6.1
-[v0.6.0]: https://github.com/nicholashoule/repogov/compare/v0.5.1...v0.6.0
-[v0.5.1]: https://github.com/nicholashoule/repogov/compare/v0.5.0...v0.5.1
-[v0.5.0]: https://github.com/nicholashoule/repogov/compare/v0.4.0...v0.5.0
-[v0.4.0]: https://github.com/nicholashoule/repogov/compare/v0.3.0...v0.4.0
-[v0.3.0]: https://github.com/nicholashoule/repogov/compare/v0.2.0...v0.3.0
-[v0.2.0]: https://github.com/nicholashoule/repogov/compare/v0.1.0...v0.2.0
-[v0.1.0]: https://github.com/nicholashoule/repogov/releases/tag/v0.1.0

@@ -290,7 +290,14 @@ func createDefaultInstructions(root, layoutDir string, schema LayoutSchema, opts
 	}
 
 	var created []string
-	for templateName, contentFn := range defaultInstructionFilesFor(schema.Root, subdir, opts.language) {
+	templates := defaultInstructionFilesFor(schema.Root, subdir, opts.language)
+	names := make([]string, 0, len(templates))
+	for name := range templates {
+		names = append(names, name)
+	}
+	sort.Strings(names) // map order is random; seed and report in a stable order
+	for _, templateName := range names {
+		contentFn := templates[templateName]
 		stem := templateStem(templateName)
 		if !shouldSeedFile(stem, opts.include, opts.exclude) {
 			continue
@@ -772,13 +779,15 @@ func agentsMdContent(schema LayoutSchema, lang string) string { //nolint:gocriti
 // default configuration covering all agent platforms. The file is not created
 // when any supported repogov config file already exists at root or in
 // .github/ (see [FindConfig]): a second config would shadow or be shadowed
-// by the first. lang, when a known tag, is written as the language key.
-func createDefaultConfigAll(root, lang string) ([]string, error) {
+// by the first. descriptive sets descriptive_names, matching the seeded
+// file names; lang, when a known tag, is written as the language key.
+func createDefaultConfigAll(root string, descriptive bool, lang string) ([]string, error) {
 	if FindConfig(root) != "" {
 		return nil, nil
 	}
 	filePath := filepath.Join(root, "repogov-config.json")
 	cfg := DefaultConfig()
+	cfg.DescriptiveNames = descriptive
 	cfg.Language = lang
 	data := defaultConfigJSON(cfg)
 	if err := writeNewFile(filePath, []byte(data), 0o644); err != nil {
@@ -801,6 +810,9 @@ func createDefaultConfig(root, configDir string, schema LayoutSchema, descriptiv
 		return nil, nil
 	}
 
+	if err := refuseSymlinkedDirs(root, configDir); err != nil {
+		return nil, err
+	}
 	filePath := filepath.Join(configDir, "repogov-config.json")
 	baseCfg := DefaultConfig()
 	baseCfg.DescriptiveNames = descriptive
@@ -1110,7 +1122,8 @@ func subdirReadmeContent(dirName string, rule DirRule) string { //nolint:gocriti
 // own README. Returns the list of created relative paths.
 func createSubdirReadmes(layoutDir string, schema LayoutSchema) ([]string, error) { //nolint:gocritic // hugeParam: mirrors public InitLayout signature
 	var created []string
-	for dirName, rule := range schema.Dirs {
+	for _, dirName := range sortedDirNames(schema.Dirs) {
+		rule := schema.Dirs[dirName]
 		if rule.NoCreate || dirName == "." {
 			continue
 		}

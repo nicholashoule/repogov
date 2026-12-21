@@ -5,14 +5,16 @@ runs automatically before every commit and blocks the commit if any check fails.
 
 ## What the Hook Checks
 
-The pre-commit hook (`scripts/hooks/pre-commit`) runs three phases in order.
+The pre-commit hook (`scripts/hooks/pre-commit`) runs these steps in order.
 All must pass for the commit to proceed.
 
-### Phase 1: repogov governance
+### repogov governance
 
-Runs `repogov -agent copilot` via `go run` to check line limits and layout.
+Runs `repogov -agent copilot` via `go run` to check line limits and layout. The
+hook pins the latest published release (see the PIN POLICY comment at the pin), not
+the code on the current branch; CI checks the branch's own code.
 
-### Phase 2: demojify-sanitize
+### demojify-sanitize
 
 Runs `demojify` to detect emoji characters. If emoji are found, automatically
 substitutes them, re-stages only the staged files the substitution changed, and
@@ -22,13 +24,13 @@ are handled NUL-delimited (`git diff -z`, `xargs -0`) and as literal pathspecs
 (`git --literal-pathspecs`), so any name -- quotes, tabs, newlines, wildcards,
 pathspec magic -- re-stages exactly that file.
 
-### Phase 3: Go checks (pre-commit.go)
+### Go checks (pre-commit.go)
 
-`scripts/hooks/pre-commit.go` runs five checks sequentially:
+`scripts/hooks/pre-commit.go` runs these checks in order:
 
 | Check | Tool | What it enforces |
 |-------|------|------------------|
-| `gofmt` | `gofmt -s` | Go source formatting. Auto-fixes and re-stages unformatted files. |
+| `gofmt` | `gofmt -s` | Formatting of the staged Go files. Auto-fixes and re-stages fully staged files. |
 | `go vet` | `go vet ./...` | Go static analysis. |
 | `go test` | `go test ./...` | All tests must pass. |
 | `golangci-lint config verify` | `golangci-lint config verify` | Validates `.golangci.yml` against the JSON schema. |
@@ -36,25 +38,23 @@ pathspec magic -- re-stages exactly that file.
 
 ### gofmt (auto-fix)
 
-Unlike most hooks, the formatting check **auto-fixes** problems instead of just
-failing. When unformatted files are found:
+The formatting check covers only the staged `.go` files and **auto-fixes** instead
+of just failing:
 
-1. `gofmt -s -w` is run on only the affected files.
-2. The reformatted files are re-staged with `git add`.
-3. The commit proceeds.
+1. A file whose index matches the work tree is reformatted with `gofmt -s -w` and
+   re-staged with `git add`; the commit proceeds.
+2. A partially staged file is never touched or added: its staged content must
+   already be formatted, or the check fails and asks you to format and stage it.
+3. Untracked and unstaged files are never staged.
 
-### Markdown line limits
+Every file name is passed after `--`, so a name that looks like a flag is never
+read as one.
 
-Limits are resolved from `repogov-config.json` (searched via standard discovery),
-with built-in rules for common paths:
+### Line limits
 
-| Path | Limit |
-|------|-------|
-| `.github/copilot-instructions.md` | 50 lines |
-| `.github/instructions/*.md` | 300 lines |
-| Everything else | 300 lines (default) |
-
-Per-file overrides can be placed in `.github/repogov-config.json`:
+The governance step reads the limits from the repository's `repogov-config.json` (standard
+discovery; see [cli.md](cli.md#config-file-discovery)). The built-in defaults are
+listed in the [README](../README.md). Per-file overrides go in the `files` map:
 
 ```json
 {
@@ -94,7 +94,7 @@ rm .git/hooks/pre-commit
 
 ## How it works
 
-The hook consists of two files:
+The hook is made of these files:
 
 | File | Purpose |
 |------|---------|
@@ -105,31 +105,26 @@ Because the implementation is `go run`-based, it works identically on Linux, mac
 and Windows (via Git for Windows' bundled `sh.exe`) without any compiled artifacts to
 commit or manage.
 
-The repo root is passed as the first positional argument so the Go implementation
-can `chdir` back after `go run` resolves the module in `scripts/hooks/`.
+The shell wrapper changes to the repository root first, so `pre-commit.go` runs
+there and takes no arguments.
 
 ## Output format
 
-Each check prints one of:
+The governance step prints the `repogov` report (see [cli.md](cli.md)); demojify prints
+`[PASS] no findings` or the files holding emoji. The Go checks print one line each:
 
 ```
-[PASS]  gofmt
-[AUTO]  gofmt: reformatted and re-staged the following files:
-          repogov.go
-[FAIL]  gofmt: ...
-[PASS]  go vet
-[FAIL]  go vet (run: make vet)
-[PASS]  zero dependencies
-[FAIL]  go.mod contains require directive -- zero-dependency contract violated
-[PASS]  no emoji violations
-[FAIL]  emoji violations found in N file(s):
-          path/to/file.md
-[PASS]  markdown limits (N file(s) checked, N exempt)
-[FAIL]  markdown limits: N of N file(s) over limit (N exempt)
-  [PASS]  README.md -- 42/300 lines (14% of limit)
-  [WARN]  docs/design.md -- 260/300 lines (86% of limit, 40 remaining)
-  [FAIL]  some/big-file.md -- 312/300 lines (104% of limit, 12 over)
-          FIX: shorten content, or add an override to .github/repogov-config.json
+[PASS] gofmt
+[AUTO] gofmt: reformatted and re-staged the following files:
+  repogov.go
+[FAIL] gofmt: staged check.go is not formatted; it is partially staged, so run gofmt -s -w on it and stage it by hand
+[PASS] go vet
+[FAIL] go vet (run: make vet)
+[PASS] go test
+[FAIL] go test (run: make test)
+[FAIL] golangci-lint config verify
+[PASS] golangci-lint
+[FAIL] golangci-lint (run: make lint)
 ```
 
 ## Skipping the hook

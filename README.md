@@ -89,8 +89,8 @@ repogov -root . limits
 # Include additional file types
 repogov -root . -exts .md,.mdc,.yaml limits
 
-# Check Copilot layout
-repogov -root . layout
+# Check Copilot layout (without -agent, layout checks every agent)
+repogov -root . -agent copilot layout
 
 # Scaffold platform directory structure (flags may precede or follow the subcommand)
 repogov -root . -agent copilot init
@@ -225,16 +225,17 @@ files with missing or invalid frontmatter or nested below the flat rules directo
 
 1. Per-file override (`files` map, exact match)
 2. First matching glob rule (`rules` array, in order)
-3. `default` value (falls back to the built-in 500 if zero)
+3. `default` value (falls back to the built-in default if zero; see [Configuration](#configuration))
 4. A limit of 0 exempts the file (status = SKIP); its lines are still counted and the reason is shown
 
 ## Public API
 
 | Symbol | File | Purpose |
 |--------|------|---------|
-| `DefaultConfig()` | repogov.go | Sensible defaults (500 lines, 85% warn) |
+| `DefaultConfig()` | repogov.go | Built-in defaults (values in [Configuration](#configuration)) |
 | `DetectPlatforms(root)` | detect.go | Detect repository platforms from markers (.github/, .gitlab/, bitbucket-pipelines.*) |
 | `ResolveLimit(path, cfg)` | repogov.go | Resolve effective limit for a path |
+| `RuleLimit(n)` | repogov.go | Pointer helper for `Rule.Limit` literals (`RuleLimit(0)` exempts) |
 | `CountLines(path)` | check.go | Count lines in a file |
 | `CheckFile(path, cfg)` | check.go | Check a single file |
 | `CheckDir(root, exts, cfg)` | check.go | Walk and check a directory tree |
@@ -246,6 +247,7 @@ files with missing or invalid frontmatter or nested below the flat rules directo
 | `ValidateConfig(cfg)` | config.go | Validate config and return violations |
 | `UpgradeConfigHints(path)` | config_upgrade.go | Add or refresh the `_agent_hints` block in a JSON/YAML config (textual edit) |
 | `UpgradeConfigWithLanguage(path, tag)` | config_upgrade.go | Like `UpgradeConfigHints`, and set the `language` key |
+| `ConfigHintsModified(path)` | config_upgrade.go | Whether the config's `_agent_hints` block differs from the current one (outdated or edited) |
 | `KnownLanguages()` | language.go | The closed set of prose languages (`Language`: tag, name, convention, RTL) |
 | `LookupLanguage(tag)` / `NormalizeLanguage(tag)` | language.go | Resolve a tag, alias, or bare subtag to its canonical language |
 | `Language.Directive()` | language.go | The prose-language line written into scaffolded agent files |
@@ -320,19 +322,13 @@ modules.
 
 ### As a pre-commit hook
 
-Create a file such as `scripts/hooks/pre-commit.go` that imports repogov
-and runs governance checks before each commit:
-
-```go
-// pre-commit.go -- standalone pre-commit hook using repogov.
-```
-
-Pair it with a shell wrapper at `.git/hooks/pre-commit`:
+Save the [minimal CLI](#as-a-minimal-cli) below as `scripts/hooks/pre-commit.go`
+and call it from a shell wrapper at `.git/hooks/pre-commit`:
 
 ```bash
 #!/bin/sh
 droot="$(git rev-parse --show-toplevel)"
-cd "${droot}/scripts/hooks" && exec go run pre-commit.go "${droot}"
+cd "${droot}/scripts/hooks" && exec go run pre-commit.go -root "${droot}"
 ```
 
 ### As a minimal CLI
@@ -401,7 +397,10 @@ make race       # Test with race detector
 make coverage   # Coverage report
 make fmt        # Format code
 make vet        # Run go vet
+make lint       # Run golangci-lint (install it separately)
 make build      # Build CLI binary
+make clean      # Remove the built binary
+make hooks      # Install the pre-commit hook (see docs/git-hooks.md)
 ```
 
 ## License

@@ -136,3 +136,30 @@ func TestLoadConfig_RefusesSymlinkAndOversize(t *testing.T) {
 		t.Errorf("LoadConfig(oversize) err = %v, want a size refusal", err)
 	}
 }
+
+// O_EXCL guards only the last path component: init must also refuse a
+// symlinked layout directory (or subdirectory), or a planted
+// .claude -> ~/.claude would seed files outside the repository.
+func TestInitLayout_RefusesSymlinkedDirectories(t *testing.T) {
+	for _, tc := range []struct{ name, link string }{
+		{"layout root", ".claude"},
+		{"subdirectory", ".claude/rules"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root, outside := t.TempDir(), t.TempDir()
+			if err := os.MkdirAll(filepath.Join(root, filepath.Dir(tc.link)), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(outside, filepath.Join(root, tc.link)); err != nil {
+				t.Skipf("symlinks unavailable: %v", err)
+			}
+			_, err := repogov.InitLayout(root, repogov.DefaultClaudeLayout())
+			if err == nil || !strings.Contains(err.Error(), "symlink") {
+				t.Errorf("InitLayout err = %v, want a symlink refusal", err)
+			}
+			if entries, _ := os.ReadDir(outside); len(entries) != 0 {
+				t.Errorf("init wrote %d entries outside the repository", len(entries))
+			}
+		})
+	}
+}
