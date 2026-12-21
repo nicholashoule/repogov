@@ -103,7 +103,7 @@ stems are created during init.
 2. First matching glob rule (`rules` array, in order)
 3. `default` value (falls back to the built-in 500 if zero)
 
-A limit of 0 exempts the file from checking (status = SKIP).
+A limit of 0 exempts the file from checking (status = SKIP). Its lines are still counted, and `Action` names the entry that exempts it.
 
 ## Layout Schemas
 

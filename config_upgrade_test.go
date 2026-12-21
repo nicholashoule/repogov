@@ -275,8 +275,8 @@ func TestAgentHintsYAML_MatchesJSON(t *testing.T) {
 		t.Errorf("escaped quotes round trip failed: %q vs %q", got["warning_threshold"], keys["warning_threshold"])
 	}
 	nd := want["never"].([]any)
-	if len(nd) != 3 {
-		t.Errorf("never lists %d agent rules, want 3 (outside the repo, secrets, bypassing security controls)", len(nd))
+	if len(nd) != 4 {
+		t.Errorf("never lists %d agent rules, want 4 (outside the repo, secrets, bypassing checks, AI attribution)", len(nd))
 	}
 	if c := strings.Count(agentHintsYAML(), "\n    - \""); c != len(nd) {
 		t.Errorf("never items = %d, want %d", c, len(nd))

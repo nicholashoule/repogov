@@ -1000,31 +1000,36 @@ func runValidate(root, configPath string, quiet, jsonOut bool, stdout, stderr io
 	}
 
 	violations := repogov.ValidateConfig(cfg)
+	// Only errors fail, in every output mode; warnings never change the exit.
+	exit := 0
+	for _, v := range violations {
+		if v.Severity == "error" {
+			exit = 1
+			break
+		}
+	}
 
 	if jsonOut {
+		if violations == nil {
+			violations = []repogov.Violation{} // documented as [], never null
+		}
 		out := struct {
 			Path       string              `json:"path"`
 			Valid      bool                `json:"valid"`
 			Violations []repogov.Violation `json:"violations"`
 		}{
 			Path:       displayPath,
-			Valid:      len(violations) == 0,
+			Valid:      exit == 0,
 			Violations: violations,
 		}
 		enc := json.NewEncoder(stdout)
 		enc.SetIndent("", "  ")
 		enc.Encode(out) //nolint:errcheck
-		if !out.Valid {
-			return 1
-		}
-		return 0
+		return exit
 	}
 
 	if quiet {
-		if len(violations) > 0 {
-			return 1
-		}
-		return 0
+		return exit
 	}
 
 	if len(violations) == 0 {

@@ -92,6 +92,16 @@ func CheckClaudeSettings(root string) []LayoutResult {
 			})
 			continue
 		}
+		// Capped like every other agent file repogov parses: the rule audit
+		// compares rules pairwise, so an oversized allow list would stall CI.
+		if info.Size() > pitfallMaxFileBytes {
+			results = append(results, LayoutResult{
+				Path:    displayPath,
+				Status:  Warn,
+				Message: fmt.Sprintf("settings file is %d bytes, over %d; not read -- FIX: trim the permission lists", info.Size(), pitfallMaxFileBytes),
+			})
+			continue
+		}
 		results = append(results, auditSettingsFile(absPath, displayPath)...)
 	}
 	results = append(results, credentialFileResults(root)...)

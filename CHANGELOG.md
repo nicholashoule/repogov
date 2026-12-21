@@ -7,7 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [v0.9.0] - 2026-10-20
+### Security
+
+- **`LoadConfig` refuses a config that is a symlink, a special file or over 4 MiB**, without reading it. It used `os.ReadFile`, so a pull request could link the config to a secrets file and the YAML parse error, which quotes the offending line, printed the secret to the CI log. `FindConfig` uses `Lstat`, so such a config is found and refused rather than skipped. A symlinked config is no longer supported: copy it instead
+- `.claude/settings.json` over 1 MiB is refused unread (WARN), like the other agent files: its rule audit is pairwise, so a large allow list stalled the check for minutes
+- `scripts/hooks/pre-commit.go` formats only staged Go files: it scanned the whole tree, so an unformatted untracked file was staged into the commit, and names went to `gofmt` without `--`, so a file named `-cpuprofile=x.go` was read as a flag. A partially staged file is no longer touched; its staged content must already be formatted
+- `scripts/hooks/pre-commit` runs demojify `v1.4.0` (was `v0.10.0`); v1.3.0 fixed quadratic-time scanning of crafted input
+
+### Changed
+
+- **Every SKIP says why** (#21). An exempt file (limit 0) printed `[SKIP] docs/notes/long.md (0 / 0)` whatever its size; it is now counted and prints `[SKIP] docs/notes/long.md (1600 lines) -- exempt (limit 0) by rules[0] (glob "docs/notes/*.md"); over the 500-line default`. Binary and certificate/key files give their reason instead of `(0 / 500, 0%)`. `Result.Lines` and `Result.Action` carry the count and reason; the status is still SKIP, and an exempt file that cannot be read stays SKIP
+- `_agent_hints`: `never` adds "Add Co-authored-by trailers or AI attribution to commits, PRs or files" and names tests and hooks among the checks not to bypass; `exempt` and `keys.rules` say a `rules` glob with limit 0 exempts too. Run `repogov update-config` to refresh an existing config
+- CI runs `repogov` on the repository with the code under review
+
+### Fixed
+
+- `validate` exits `1` only on errors in every mode: with `-json` or `-q`, a warning alone exited `1` (and `-json` reported `"valid": false`). `-json` prints `"violations": []`, never `null`
+- Scaffolded rules `README.md` files no longer start with a blank line
+
+## [v0.9.0]
 
 ### Breaking
 
@@ -36,7 +54,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- `_agent_hints` is redesigned as short, agent-neutral decision hints: one actionable line per situation (`on_fail`, `on_warn`, `on_pitfall`, `on_settings`, `exempt`, `never`, `verify`) and one per config key, the `language` key included. The block is the same for every config and names no specific agent. `never` holds two agent rules (edit no files outside the repo; never read or paste secrets), and a settings finding is reported to the user without widening permissions. `update-config` refreshes an existing config to the new block.
+- `_agent_hints` is redesigned as short, agent-neutral decision hints: one actionable line per situation (`on_fail`, `on_warn`, `on_pitfall`, `on_settings`, `exempt`, `never`, `verify`) and one per config key, the `language` key included. The block is the same for every config and names no specific agent. `never` holds three agent rules (edit no files outside the repo; never read or paste secrets; never bypass security controls), and a settings finding is reported to the user without widening permissions. `update-config` refreshes an existing config to the new block.
 - Minimum Go version raised from 1.22 to 1.24 (`go.mod`, CI matrix, `docs/design.md`)
 - CI matrix now covers Go 1.24, 1.25, and stable
 - `scripts/hooks/pre-commit` — bumped the self-governance pin from

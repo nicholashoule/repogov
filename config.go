@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -25,10 +26,14 @@ var configNames = []string{
 // (.yaml/.yml for YAML, everything else as JSON). Missing fields are
 // filled from [DefaultConfig]. If the file does not exist, [DefaultConfig]
 // is returned with a nil error, making configuration optional for callers.
+// A symlink or special file is refused without being read, as is a file
+// over 4 MiB: the config may come from an untrusted pull request, and a
+// parse error quotes the offending line, so a config linked to a secrets
+// file would print that secret to the CI log.
 func LoadConfig(path string) (Config, error) {
 	def := DefaultConfig()
 
-	data, err := os.ReadFile(path)
+	data, err := readConfigFile(path)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return def, nil
@@ -114,13 +119,43 @@ func decodeConfigJSON(data []byte, cfg *Config) error {
 	return nil
 }
 
+// readConfigFile reads a config file that is a regular file of at most
+// [maxConfigBytes] bytes; anything else is an error and is never opened.
+func readConfigFile(path string) ([]byte, error) {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("%s is not a regular file (symlink or special file); not read", path)
+	}
+	if info.Size() > maxConfigBytes {
+		return nil, fmt.Errorf("%s is %d bytes; refusing to read a config over %d bytes", path, info.Size(), maxConfigBytes)
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, maxConfigBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(data) > maxConfigBytes { // grew after the Lstat
+		return nil, fmt.Errorf("%s is over %d bytes; not read", path, maxConfigBytes)
+	}
+	return data, nil
+}
+
 // FindConfig searches for a repogov configuration file relative to root.
 // It checks the repo root first, then .github/, returning the first file
 // found. Within each location it tries filenames in order:
 // repogov-config.json, repogov-config.yaml, repogov-config.yml.
 // Returns an empty string if no config file exists.
 //
-// Precedence: repo root over .github/, JSON over YAML.
+// Precedence: repo root over .github/, JSON over YAML. Discovery uses
+// os.Lstat, so a symlinked or dangling config is found and then refused by
+// [LoadConfig] rather than silently skipped.
 func FindConfig(root string) string {
 	dirs := []string{
 		root,
@@ -129,7 +164,7 @@ func FindConfig(root string) string {
 	for _, dir := range dirs {
 		for _, name := range configNames {
 			p := filepath.Join(dir, name)
-			if _, err := os.Stat(p); err == nil {
+			if _, err := os.Lstat(p); err == nil {
 				return p
 			}
 		}
@@ -150,7 +185,7 @@ func FindAllConfigs(root string) []string {
 	for _, dir := range dirs {
 		for _, name := range configNames {
 			p := filepath.Join(dir, name)
-			if _, err := os.Stat(p); err == nil {
+			if _, err := os.Lstat(p); err == nil {
 				found = append(found, p)
 			}
 		}

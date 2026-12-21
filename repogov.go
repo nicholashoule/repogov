@@ -213,7 +213,9 @@ type Result struct {
 	// Path is the repo-relative path using forward slashes.
 	Path string
 
-	// Lines is the actual line count of the file.
+	// Lines is the actual line count of the file, also set for a
+	// line-exempt file (Limit = 0). Zero for a file never opened or counted
+	// (binary, sensitive, symlink or special file).
 	Lines int
 
 	// Limit is the resolved line limit (0 = exempt).
@@ -232,9 +234,10 @@ type Result struct {
 	// Status is the check outcome: Pass, Warn, Fail, or Skip.
 	Status Status
 
-	// Action is a remediation hint for WARN and FAIL outcomes.
-	// Empty for PASS and SKIP. Designed to be consumed by AI agents,
-	// LLMs, and MCP tools that need actionable context.
+	// Action is a remediation hint for WARN and FAIL outcomes and, for
+	// SKIP, the reason when one is known (e.g. the config entry that
+	// exempts the file). Empty for PASS. Designed to be consumed by AI
+	// agents, LLMs, and MCP tools that need actionable context.
 	Action string
 }
 

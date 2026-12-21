@@ -37,7 +37,7 @@ page above. Junie is not governed by repogov.
 
   **Rule types** (set in the rule file's settings panel):
 
-  | Type | Behaviour |
+  | Type | Behavior |
   |------|-----------|
   | `Always` | Automatically added to all chat sessions |
   | `Manually` | Applied only when invoked via `@rule:` or `#rule:` in chat, or added through the attachment action |

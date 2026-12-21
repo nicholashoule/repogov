@@ -28,7 +28,7 @@ read as fallback.
 
   **Trigger modes** (set via `trigger:` frontmatter field):
 
-  | Trigger | Behaviour |
+  | Trigger | Behavior |
   |---------|-----------|
   | `always_on` | Injected into every Cascade request automatically |
   | `model_decision` | Model decides whether the rule is relevant |

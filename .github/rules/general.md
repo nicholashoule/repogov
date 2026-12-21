@@ -8,7 +8,7 @@ applyTo: "**"
 
 - Do **not** introduce emoji or Unicode pictographic characters
 - Keep language concise and direct; prefer active voice
-- Use US English spelling (e.g., "behavior", "summarize")
+- Prose language: American English (en-US). Write documentation (.md, .txt), code comments and commit messages in American English, with its spelling and conventions (American spelling: color, behavior, -ize); keep identifiers, code and quoted text as they are.
 - Avoid jargon unless the audience expects it
 
 Emoji prevention rules are detailed in .github/rules/emoji-prevention.md.

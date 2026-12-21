@@ -102,3 +102,37 @@ func TestUpgradeConfigHints_AtomicAndBounded(t *testing.T) {
 		t.Error("a config over the size cap must be refused")
 	}
 }
+
+// A config is untrusted input: a symlinked config must not be read (a YAML
+// parse error quotes the offending line, which would print a linked secret),
+// and an oversized one must not be loaded whole into memory.
+func TestLoadConfig_RefusesSymlinkAndOversize(t *testing.T) {
+	dir := t.TempDir()
+	secret := filepath.Join(dir, "secret.env")
+	if err := os.WriteFile(secret, []byte("AWS_SECRET_ACCESS_KEY=abc123SECRET\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	gh := filepath.Join(dir, ".github")
+	if err := os.MkdirAll(gh, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(gh, "repogov-config.yaml")
+	if err := os.Symlink(secret, link); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	if got := repogov.FindConfig(dir); got != link {
+		t.Fatalf("FindConfig = %q, want the symlinked config %q (found, then refused)", got, link)
+	}
+	_, err := repogov.LoadConfig(link)
+	if err == nil || strings.Contains(err.Error(), "abc123SECRET") || !strings.Contains(err.Error(), "not a regular file") {
+		t.Errorf("LoadConfig(symlink) err = %v, want a refusal that does not echo the target", err)
+	}
+
+	big := filepath.Join(dir, "big.json")
+	if err := os.WriteFile(big, []byte(`{"default": 500, "_pad": "`+strings.Repeat("x", 4<<20)+`"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repogov.LoadConfig(big); err == nil || !strings.Contains(err.Error(), "refusing to read") {
+		t.Errorf("LoadConfig(oversize) err = %v, want a size refusal", err)
+	}
+}

@@ -54,10 +54,6 @@ linters:
           - godot
           - revive
         path: scripts/hooks/pre-commit\.go
-      - linters:
-          - godot
-          - revive
-        path: docs/examples/driver/main\.go
     paths:
       - third_party$
       - builtin$

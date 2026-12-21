@@ -226,7 +226,7 @@ files with missing or invalid frontmatter or nested below the flat rules directo
 1. Per-file override (`files` map, exact match)
 2. First matching glob rule (`rules` array, in order)
 3. `default` value (falls back to the built-in 500 if zero)
-4. A limit of 0 exempts the file (status = SKIP)
+4. A limit of 0 exempts the file (status = SKIP); its lines are still counted and the reason is shown
 
 ## Public API
 
@@ -382,7 +382,7 @@ func main() {
 | PASS | File within limit or layout rule satisfied |
 | WARN | File at or above warning percentage threshold |
 | FAIL | File over limit or required item missing |
-| SKIP | File not checked: exempt (limit 0); binary (NUL byte in the first 512 bytes, no UTF-16/32 byte order mark -- still held to `max_bytes`); sensitive (`.crt`, `.pem`, `.key`, `.p12`, `.pfx`, `.jks`, never opened); or a symlink or special file (never opened) |
+| SKIP | File not checked: exempt (limit 0; lines still counted, reason in `Action`); binary (NUL byte in the first 512 bytes, no UTF-16/32 byte order mark -- still held to `max_bytes`); sensitive (`.crt`, `.pem`, `.key`, `.p12`, `.pfx`, `.jks`, never opened); or a symlink or special file (never opened) |
 | INFO | Optional layout item present |
 
 ## Exit Codes
