@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  <style>
+    .page { stroke: #0f172a; fill: none; }
+    .limit { stroke: #0e7490; }
+    @media (prefers-color-scheme: dark) {
+      .page { stroke: #e6edf3; }
+      .limit { stroke: #22d3ee; }
+    }
+  </style>
+  <rect class="page" x="4" y="1.8" width="16" height="20.4" rx="2.4" stroke-width="1.8"/>
+  <path class="page" d="M8 6.6h8M8 10.4h8" stroke-width="1.6" stroke-linecap="round"/>
+  <path class="limit" d="M1.4 15.6h21.2" stroke-width="2.4" stroke-linecap="round"/>
+</svg>

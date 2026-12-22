@@ -1,0 +1,375 @@
+<!doctype html>
+<html lang="en-US">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Repository governance for AI coding agents | repogov</title>
+<meta name="description" content="Check that AI agent instruction files are short enough, valid, and where each agent looks for them. A dependency-free Go CLI and library for local use and CI.">
+<meta name="author" content="Nicholas Houle">
+<meta name="color-scheme" content="light dark">
+<!-- Search engines index this address. tools/site checks that og:url matches it and that the
+     site addresses in the meta tags and sitemap.xml are files in site/; update all of them together. -->
+<link rel="canonical" href="https://nicholashoule.github.io/repogov/">
+<link rel="icon" href="images/favicon.svg" type="image/svg+xml">
+<!-- Link previews. The image is rendered from tools/site/social-card.html. -->
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="repogov">
+<meta property="og:locale" content="en_US">
+<meta property="og:url" content="https://nicholashoule.github.io/repogov/">
+<meta property="og:title" content="repogov: repository governance for AI coding agents">
+<meta property="og:description" content="Check that AI agent instruction files are short enough, valid, and where each agent looks for them.">
+<meta property="og:image" content="https://nicholashoule.github.io/repogov/images/social-card.png">
+<meta property="og:image:type" content="image/png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="repogov: repository governance for AI coding agents, with a report marking files FAIL, WARN and PASS.">
+<meta name="twitter:card" content="summary_large_image">
+<!-- Structured data for search engines. Keep it in step with the visible page. -->
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareSourceCode",
+  "name": "repogov",
+  "description": "Dependency-free Go library and CLI that checks and scaffolds AI agent instruction files and repository layouts.",
+  "url": "https://nicholashoule.github.io/repogov/",
+  "image": "https://nicholashoule.github.io/repogov/images/social-card.png",
+  "codeRepository": "https://github.com/nicholashoule/repogov",
+  "programmingLanguage": { "@type": "ComputerLanguage", "name": "Go", "url": "https://go.dev/" },
+  "license": "https://www.apache.org/licenses/LICENSE-2.0",
+  "author": { "@type": "Person", "name": "Nicholas Houle", "url": "https://github.com/nicholashoule" },
+  "sameAs": ["https://github.com/nicholashoule/repogov", "https://pkg.go.dev/github.com/nicholashoule/repogov"]
+}
+</script>
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: #f8fafc;
+    --surface: #ffffff;
+    --text: #0f172a;
+    --muted: #475569;
+    --line: #e2e8f0;
+    --accent: #0e7490;
+    --accent-text: #ffffff;
+    --code-bg: #eef2f6;
+    --code-text: #1e293b;
+    --del: #b91c1c;
+    --ins: #15803d;
+    --warn: #a16207;
+    --max: 46rem;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0f1419;
+      --surface: #161d24;
+      --text: #e6edf3;
+      --muted: #9aa7b4;
+      --line: #26313c;
+      --accent: #22d3ee;
+      --accent-text: #0f172a;
+      --code-bg: #1b242d;
+      --code-text: #dbe4ec;
+      --del: #f87171;
+      --ins: #4ade80;
+      --warn: #facc15;
+    }
+  }
+  * { box-sizing: border-box; }
+  /* Phones keep the sizes set here rather than enlarging some text on their own. */
+  html { scroll-behavior: smooth; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font: 17px/1.6 system-ui, -apple-system, "Segoe UI", Roboto, Ubuntu, Cantarell, "Helvetica Neue", sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover, a:focus-visible { text-decoration: underline; }
+  code, pre, kbd {
+    font-family: ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+    font-size: 0.92em;
+  }
+  code { background: var(--code-bg); color: var(--code-text); padding: 0.1em 0.35em; border-radius: 0.3em; overflow-wrap: anywhere; }
+  pre {
+    background: var(--code-bg);
+    color: var(--code-text);
+    border: 1px solid var(--line);
+    border-radius: 0.6rem;
+    padding: 1rem 1.1rem;
+    overflow-x: auto;
+    line-height: 1.5;
+  }
+  pre code { background: none; padding: 0; font-size: 0.88rem; }
+  .wrap { max-width: var(--max); margin: 0 auto; padding: 0 1.25rem; }
+
+  header.site {
+    border-bottom: 1px solid var(--line);
+    background: var(--surface);
+    position: sticky; top: 0; z-index: 2;
+  }
+  header.site .wrap {
+    display: flex; align-items: center; justify-content: space-between; gap: 1rem;
+    min-height: 3.5rem; flex-wrap: wrap;
+  }
+  .brand { font-weight: 700; letter-spacing: -0.01em; color: var(--text); display: inline-flex; align-items: center; gap: 0.45rem; }
+  .brand:hover { text-decoration: none; }
+  .logo { flex: none; }
+  nav {
+    display: flex; align-items: stretch; flex-wrap: wrap;
+    border: 1px solid var(--line); background: var(--code-bg);
+    border-radius: 0.4rem;
+  }
+  nav a {
+    display: inline-flex; align-items: center;
+    color: var(--muted); font-size: 0.78rem; font-weight: 600;
+    letter-spacing: 0.06em; text-transform: uppercase;
+    padding: 0.55rem 0.9rem; border-left: 1px solid var(--line);
+    position: relative;
+    transition: color 0.15s ease, background-color 0.15s ease;
+  }
+  nav a:first-child { border-left: 0; border-radius: 0.4rem 0 0 0.4rem; }
+  nav a:last-child { border-radius: 0 0.4rem 0.4rem 0; }
+  nav a::after {
+    content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 2px;
+    background: var(--accent); transform: scaleX(0); transition: transform 0.15s ease;
+  }
+  nav a:hover, nav a:focus-visible, nav a[aria-current="true"] { color: var(--text); background: var(--surface); text-decoration: none; }
+  nav a:hover::after, nav a:focus-visible::after, nav a[aria-current="true"]::after { transform: scaleX(1); }
+  nav a:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  nav a.github { padding: 0.55rem 0.7rem; }
+  @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } nav a, nav a::after { transition: none; } }
+
+  .hero { padding-block: 4.5rem 3rem; }
+  .hero h1 {
+    font-size: clamp(2.2rem, 6vw, 3.4rem);
+    line-height: 1.05; letter-spacing: -0.03em; margin: 0 0 1rem;
+  }
+  .hero p.lead { font-size: 1.2rem; color: var(--muted); max-width: 38rem; margin: 0 0 1.75rem; }
+  .actions { display: flex; gap: 0.75rem; flex-wrap: wrap; }
+  .btn {
+    display: inline-block; padding: 0.65rem 1.1rem; border-radius: 0.5rem;
+    border: 1px solid var(--line); background: var(--surface); color: var(--text); font-weight: 600;
+  }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
+  .btn:hover { text-decoration: none; filter: brightness(1.05); }
+
+  .report { margin: 2rem 0 0; background: var(--surface); }
+  .report .fail { color: var(--del); font-weight: 700; }
+  .report .warn { color: var(--warn); font-weight: 700; }
+  .report .pass { color: var(--ins); font-weight: 700; }
+
+  section { padding: 2.5rem 0; border-top: 1px solid var(--line); scroll-margin-top: 4.5rem; }
+  #top { scroll-margin-top: 0; }
+  h2 { font-size: 1.5rem; letter-spacing: -0.02em; margin: 0 0 0.75rem; }
+  h3 { font-size: 1.05rem; margin: 1.5rem 0 0.5rem; }
+  p { margin: 0 0 1rem; }
+  .muted { color: var(--muted); }
+
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr)); gap: 1rem; margin: 1.25rem 0 0; }
+  .card {
+    background: var(--surface); border: 1px solid var(--line); border-radius: 0.75rem; padding: 1.1rem 1.2rem;
+  }
+  .card h3 { margin: 0 0 0.35rem; font-size: 1rem; }
+  .card p { margin: 0; font-size: 0.95rem; color: var(--muted); }
+
+  table { width: 100%; border-collapse: collapse; font-size: 0.95rem; margin: 1rem 0; }
+  th, td { text-align: left; padding: 0.55rem 0.6rem; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { color: var(--muted); font-weight: 600; }
+  td code { white-space: nowrap; }
+
+  ul.docs { list-style: none; padding: 0; margin: 1rem 0 0; display: grid; gap: 0.5rem; }
+  ul.docs li { padding: 0.6rem 0.8rem; border: 1px solid var(--line); border-radius: 0.5rem; background: var(--surface); }
+  ul.docs span { color: var(--muted); }
+
+  footer.site { border-top: 1px solid var(--line); background: var(--code-bg); padding: 2rem 0 3rem; color: var(--muted); font-size: 0.9rem; }
+  footer.site a { color: var(--muted); text-decoration: underline; }
+  /* Phones: the header is not sticky, and the bar becomes a three by two grid. */
+  @media (max-width: 40rem) {
+    header.site { position: static; }
+    header.site .wrap { padding-block: 0.75rem; row-gap: 0.75rem; }
+    nav { width: 100%; display: grid; grid-template-columns: repeat(3, 1fr); overflow: hidden; }
+    nav a {
+      justify-content: center; padding: 0.6rem 0.4rem; font-size: 0.7rem; letter-spacing: 0.04em;
+      border-left: 1px solid var(--line); border-top: 1px solid var(--line); margin: -1px 0 0 -1px;
+    }
+    nav a:first-child { border-left: 1px solid var(--line); }
+    nav a:first-child, nav a:last-child { border-radius: 0; }
+    section { scroll-margin-top: 1rem; }
+    .hero { padding-block: 2.5rem 1.75rem; }
+    .hero h1 { font-size: 1.9rem; }
+    .hero p.lead { font-size: 1.05rem; }
+    pre code { font-size: 0.8rem; }
+    table { display: block; overflow-x: auto; }
+    td:last-child code { white-space: normal; }
+  }
+</style>
+
+</head>
+<body>
+
+<header class="site">
+  <div class="wrap">
+    <a class="brand" href="#top"><svg class="logo" viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" focusable="false">
+        <rect x="4" y="1.8" width="16" height="20.4" rx="2.4" fill="none" stroke="currentColor" stroke-width="1.8"/>
+        <path d="M8 6.6h8M8 10.4h8" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+        <path d="M1.4 15.6h21.2" stroke="var(--accent)" stroke-width="2.4" stroke-linecap="round"/>
+      </svg> repogov</a>
+    <nav aria-label="Sections">
+      <a href="#install">Install</a>
+      <a href="#use">Use</a>
+      <a href="#agents">Agents</a>
+      <a href="#ci">CI</a>
+      <a href="#docs">Docs</a>
+      <a class="github" href="https://github.com/nicholashoule/repogov" aria-label="repogov on GitHub" title="GitHub">
+        <svg viewBox="0 0 16 16" width="20" height="20" aria-hidden="true" focusable="false" fill="currentColor"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+    </nav>
+  </div>
+</header>
+
+<main id="top">
+  <div class="wrap hero">
+    <h1>Keep AI agent instructions short, valid, and where agents look for them.</h1>
+    <p class="lead">
+      Coding agents can cut off or ignore instruction files that are too long, misnamed, or in the
+      wrong place, often without an error. repogov finds those files on your machine or in CI.
+    </p>
+    <div class="actions">
+      <a class="btn primary" href="#install">Install</a>
+      <a class="btn" href="https://github.com/nicholashoule/repogov/blob/main/docs/cli.md">CLI reference</a>
+      <a class="btn" href="https://github.com/nicholashoule/repogov/releases/latest">Latest release</a>
+    </div>
+<pre class="report" tabindex="0" role="region" aria-label="Example report"><code>$ repogov limits
+<span class="fail">[FAIL]</span> .claude/rules/testing.md (340 / 300, 113%) -- over limit by 40 lines
+<span class="warn">[WARN]</span> AGENTS.md (178 / 200, 89%) -- at 89% of 200-line limit
+<span class="pass">[PASS]</span> docs/design.md (96 / 500, 19%)</code></pre>
+  </div>
+
+  <section id="why">
+    <div class="wrap">
+      <h2>What it checks</h2>
+      <div class="grid">
+        <div class="card">
+          <h3>Size</h3>
+          <p>Line and byte limits per file or pattern, with built-in limits for agent files. Your own limits take precedence.</p>
+        </div>
+        <div class="card">
+          <h3>Layout</h3>
+          <p>Required files, file names, and frontmatter for each agent, and for GitHub, GitLab, Bitbucket, and the repository root.</p>
+        </div>
+        <div class="card">
+          <h3>Silent mistakes</h3>
+          <p>Files an agent skips without saying so, such as a plain <code>.md</code> rule in Cursor or an Antigravity rule with no trigger.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="install">
+    <div class="wrap">
+      <h2>Install</h2>
+      <p>repogov needs Go and nothing else. Install the CLI, or run it once without installing:</p>
+<pre tabindex="0"><code>go install github.com/nicholashoule/repogov/cmd/repogov@latest
+go run github.com/nicholashoule/repogov/cmd/repogov@latest</code></pre>
+    </div>
+  </section>
+
+  <section id="use">
+    <div class="wrap">
+      <h2>Use it</h2>
+      <p>Run it in a repository. With no arguments it checks sizes and the layout of every agent it finds.</p>
+<pre tabindex="0"><code>repogov                       # check everything
+repogov -agent claude init    # create the files Claude Code expects
+repogov -agent claude layout  # check one agent's layout
+repogov limits                # check sizes only</code></pre>
+      <p><code>init</code> never overwrites your files. In an existing <code>AGENTS.md</code> it updates only a section you have marked for it.</p>
+      <h3>Set your own limits</h3>
+      <p>Add <code>repogov-config.json</code> at the repository root or in <code>.github/</code>. A limit of <code>0</code> exempts a file.</p>
+<pre tabindex="0"><code>{
+  "rules": [
+    {"glob": "docs/*.md", "limit": 800}
+  ],
+  "files": {
+    "CHANGELOG.md": 0
+  }
+}</code></pre>
+      <p>The README lists <a href="https://github.com/nicholashoule/repogov#configuration">every setting and its default</a>.</p>
+      <h3>Call it from Go</h3>
+      <p>The same checks are a library with no dependencies: <code>go get github.com/nicholashoule/repogov</code>. See the <a href="https://pkg.go.dev/github.com/nicholashoule/repogov">API reference</a>.</p>
+    </div>
+  </section>
+
+  <section id="agents">
+    <div class="wrap">
+      <h2>Supported agents</h2>
+      <p>Pass one or more names to <code>-agent</code>, separated by commas, or <code>all</code> for every agent the repository uses.</p>
+      <table>
+        <tr><th scope="col">Agent</th><th scope="col">Name</th><th scope="col">Checks</th></tr>
+        <tr><td>GitHub Copilot</td><td><code>copilot</code></td><td><code>.github/</code></td></tr>
+        <tr><td>Cursor</td><td><code>cursor</code></td><td><code>.cursor/rules/</code></td></tr>
+        <tr><td>Windsurf</td><td><code>windsurf</code></td><td><code>.windsurf/rules/</code></td></tr>
+        <tr><td>Claude Code</td><td><code>claude</code></td><td><code>.claude/</code></td></tr>
+        <tr><td>Kiro</td><td><code>kiro</code></td><td><code>.kiro/steering/</code></td></tr>
+        <tr><td>Gemini CLI, Antigravity</td><td><code>gemini</code></td><td><code>GEMINI.md</code> or <code>AGENTS.md</code></td></tr>
+        <tr><td>Continue</td><td><code>continue</code></td><td><code>.continue/rules/</code></td></tr>
+        <tr><td>Cline</td><td><code>cline</code></td><td><code>.clinerules/</code></td></tr>
+        <tr><td>Roo Code</td><td><code>roocode</code></td><td><code>.roo/rules/</code></td></tr>
+        <tr><td>JetBrains AI Assistant</td><td><code>jetbrains</code></td><td><code>.aiassistant/rules/</code></td></tr>
+        <tr><td>Zed AI</td><td><code>zed</code></td><td><code>.rules</code> or a file Zed also reads, such as <code>AGENTS.md</code></td></tr>
+      </table>
+      <p>For hosting platforms and the repository root, use <code>-platform</code> with <code>github</code>, <code>gitlab</code>, <code>bitbucket</code>, or <code>root</code>.</p>
+    </div>
+  </section>
+
+  <section id="ci">
+    <div class="wrap">
+      <h2>Fail a build when a check fails</h2>
+      <p>repogov exits <code>1</code> when a check fails and <code>2</code> when it is set up wrongly. Warnings do not fail the build. In GitHub Actions, after checking out the code and setting up Go:</p>
+<pre tabindex="0"><code>- name: Check agent files
+  run: go run github.com/nicholashoule/repogov/cmd/repogov@latest</code></pre>
+      <p>To get the same result on every run, replace <code>latest</code> with a <a href="https://github.com/nicholashoule/repogov/releases">released version</a>. Add <code>-json</code> for output other tools can read.</p>
+    </div>
+  </section>
+
+  <section id="docs">
+    <div class="wrap">
+      <h2>Documentation</h2>
+      <ul class="docs">
+        <li><a href="https://github.com/nicholashoule/repogov#readme">README</a> <span>configuration, limits, and prose language</span></li>
+        <li><a href="https://github.com/nicholashoule/repogov/blob/main/docs/cli.md">CLI</a> <span>flags, subcommands, exit codes, and JSON output</span></li>
+        <li><a href="https://pkg.go.dev/github.com/nicholashoule/repogov">API reference</a> <span>every function and type</span></li>
+        <li><a href="https://github.com/nicholashoule/repogov/blob/main/docs/design.md">Design</a> <span>how it works and why</span></li>
+        <li><a href="https://github.com/nicholashoule/repogov/blob/main/CHANGELOG.md">Changelog</a> <span>what changed in each release</span></li>
+      </ul>
+    </div>
+  </section>
+</main>
+
+<footer class="site">
+  <div class="wrap">
+    <p>repogov is open source under the <a href="https://github.com/nicholashoule/repogov/blob/main/LICENSE">Apache-2.0 license</a>. Source, issues, and releases are on <a href="https://github.com/nicholashoule/repogov">GitHub</a>. Built and maintained by <a href="https://github.com/nicholashoule">Nicholas Houle</a>.</p>
+  </div>
+</footer>
+
+<script>
+  // Marks the menu item for the section in view.
+  (function () {
+    var links = Array.prototype.slice.call(document.querySelectorAll('nav a[href^="#"]'));
+    var byId = {};
+    links.forEach(function (a) { byId[a.getAttribute('href').slice(1)] = a; });
+    var sections = Object.keys(byId).map(function (id) { return document.getElementById(id); }).filter(Boolean);
+    if (!('IntersectionObserver' in window) || sections.length === 0) return;
+    var visible = {};
+    var observer = new IntersectionObserver(function (entries) {
+      entries.forEach(function (e) { visible[e.target.id] = e.isIntersecting ? e.intersectionRatio : 0; });
+      var best = null;
+      sections.forEach(function (s) { if (visible[s.id] > 0 && (best === null || visible[s.id] > visible[best])) best = s.id; });
+      links.forEach(function (a) {
+        if (a.getAttribute('href') === '#' + best) a.setAttribute('aria-current', 'true'); else a.removeAttribute('aria-current');
+      });
+    }, { rootMargin: '-20% 0px -60% 0px', threshold: [0, 0.25, 0.5, 1] });
+    sections.forEach(function (s) { observer.observe(s); });
+  })();
+</script>
+</body>
+</html>
