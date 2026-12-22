@@ -74,7 +74,8 @@ counted in the decoded text. There is no maximum line length; minified or genera
 files with very long lines are counted normally. A file that cannot be read is a FAIL,
 never silently dropped.
 
-**Output columns:** `[STATUS]  path -- N/limit lines (pct% of limit)`
+**Output line:** `[STATUS] path (lines / limit, pct%) -- action`; a SKIP shows
+`[SKIP] path (N lines) -- reason`.
 
 ### `layout`
 
@@ -116,8 +117,8 @@ credential files (`.claude/.credentials.json`) are detected by filename only
 > repository (e.g., a Copilot-only repo will not fail for missing `.cursor/`).
 > File-only schemas (Gemini) are similarly skipped when their required files are
 > absent. Repository platform presets (`gitlab`, `root`) are separate from agents —
-> use `-platform gitlab` or `-platform root` explicitly.
-
+> use `-platform gitlab` or `-platform root` explicitly. `-platform all` skips absent
+> platforms the same way; one named without `all` must exist.
 
 **Agent pitfalls.** With `-agent all` (the default), `cursor`, or `gemini`, `layout`
 also prints an "agent pitfalls" section (JSON key `pitfalls`) for configuration an agent
@@ -169,7 +170,8 @@ Creates:
 - `repogov-config.json`, only when no config exists yet at the repository root or in
   `.github/` (so init never adds a second, shadowed config) — for Copilot, placed in
   `.github/`; for all other agents, placed at `.github/` if that directory exists,
-  otherwise at the repository root. Its `language` key (right after `_agent_hints`) is
+  otherwise at the repository root. It holds no copy of the built-in limits, which apply
+  underneath it; add `rules`, `files` or `max_bytes` for your own. Its `language` key (right after `_agent_hints`) is
   `en-US` unless `-language` gives another tag.
 
 Existing files are **never overwritten**, with one exception: in an existing root
@@ -371,7 +373,7 @@ the README's [Configuration](../README.md#configuration) table.
 | `default` | int | Global fallback line limit when no per-file or glob rule matches. |
 | `warning_threshold` | int or string | Percentage of the limit at which PASS becomes WARN. Accepts bare int or percent string. |
 | `include_exts` | string[] | File extensions to scan. Empty array scans all types. |
-| `skip_dirs` | string[] | Directory names to skip during walks. |
+| `skip_dirs` | string[] | Directory names to skip during walks, below the root (the root itself is always scanned). |
 | `rules` | object[] | Glob-based limit rules (`glob`, `limit`). First match wins; yours are checked before the built-in rules, and `[]` opts out of those. See [Limit Resolution Order](../README.md#limit-resolution-order). |
 | `files` | map[string]int | Per-file limit overrides. Key is repo-relative path (forward slashes). Limit `0` exempts. |
 | `init_always_create` | bool | Seed default template files into existing non-empty directories. CLI `-seed` sets this at runtime. |
@@ -389,7 +391,7 @@ requirement is validated for:
 
 1. A YAML frontmatter opening delimiter (`---`) on the first line
 2. A closing delimiter (`---`)
-3. All required keys present (e.g. `applyTo`)
+3. All required keys present at the top level (e.g. `applyTo`), quoted or not
 
 Set `skip_frontmatter: true` in the config to disable this validation globally. A
 UTF-8 byte order mark before the opening delimiter is accepted. A rule file that is a

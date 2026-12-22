@@ -152,7 +152,7 @@ func initLayoutAllWithOptions(root string, schemas []LayoutSchema, opts initOpti
 		}
 		allCreated = append(allCreated, created...)
 	}
-	paths, err := createDefaultConfigAll(root, opts.descriptive, opts.language)
+	paths, err := createDefaultConfig(root, root, opts.descriptive, opts.language)
 	if err != nil {
 		return allCreated, err
 	}
@@ -373,7 +373,7 @@ func initLayoutSingle(root string, schema LayoutSchema, opts initOptions) ([]str
 				configDir = root
 			}
 		}
-		paths, err := createDefaultConfig(root, configDir, schema, opts.descriptive, opts.language)
+		paths, err := createDefaultConfig(root, configDir, opts.descriptive, opts.language)
 		if err != nil {
 			return created, err
 		}
@@ -390,7 +390,8 @@ func initLayoutSingle(root string, schema LayoutSchema, opts initOptions) ([]str
 	// Existing .md and .mdc files are never overwritten.
 	if schema.Root == ".github" {
 		for _, seedDir := range []string{"instructions", "rules"} {
-			if _, ok := schema.Dirs[seedDir]; ok {
+			// NoCreate: the GitHub platform preset only recognizes these.
+			if rule, ok := schema.Dirs[seedDir]; ok && !rule.NoCreate {
 				paths, err := createDefaultInstructions(root, layoutDir, schema, opts, seedDir)
 				if err != nil {
 					return created, err

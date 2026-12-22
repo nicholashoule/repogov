@@ -42,6 +42,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime/debug"
+	"slices"
 	"strings"
 
 	"github.com/nicholashoule/repogov"
@@ -365,6 +366,9 @@ func runLimits(root, configPath, exts string, suppressConfig, quiet, jsonOut boo
 	}
 
 	if jsonOut {
+		if results == nil {
+			results = []repogov.Result{} // documented as an array, never null
+		}
 		enc := json.NewEncoder(stdout)
 		enc.SetIndent("", "  ")
 		enc.Encode(results) //nolint:errcheck
@@ -466,10 +470,28 @@ func anyRequiredFileExists(root string, required []string) bool {
 	return false
 }
 
+// platformAbsent reports whether the repository does not use p, so a layout
+// run over "all" skips it instead of failing. The root preset always applies.
+func platformAbsent(root string, p *platformEntry) bool {
+	switch {
+	case p.schema.Root != ".":
+		_, err := os.Stat(filepath.Join(root, filepath.FromSlash(p.schema.Root)))
+		return os.IsNotExist(err)
+	case len(p.schema.Required) > 0:
+		return !anyRequiredFileExists(root, p.schema.Required)
+	case p.name == "bitbucket":
+		return !slices.Contains(repogov.DetectPlatforms(root), p.name)
+	}
+	return false
+}
+
 // platformEntry pairs a platform name with its layout schema.
 type platformEntry struct {
 	name   string
 	schema repogov.LayoutSchema
+	// fromAll marks an entry whose flag value holds "all": it is skipped by
+	// layout when the repository does not use the platform.
+	fromAll bool
 }
 
 // isKnownAgentName reports whether s is a recognized AI agent name.
@@ -506,27 +528,27 @@ func isKnownPlatformName(s string) bool {
 // allAgentSchemas returns all AI agent platforms in a stable order.
 func allAgentSchemas() []platformEntry {
 	return []platformEntry{
-		{"copilot", repogov.DefaultCopilotLayout()},
-		{"cursor", repogov.DefaultCursorLayout()},
-		{"windsurf", repogov.DefaultWindsurfLayout()},
-		{"claude", repogov.DefaultClaudeLayout()},
-		{"kiro", repogov.DefaultKiroLayout()},
-		{"gemini", repogov.DefaultGeminiLayout()},
-		{"continue", repogov.DefaultContinueLayout()},
-		{"cline", repogov.DefaultClineLayout()},
-		{"roocode", repogov.DefaultRooCodeLayout()},
-		{"jetbrains", repogov.DefaultJetBrainsLayout()},
-		{"zed", repogov.DefaultZedLayout()},
+		{"copilot", repogov.DefaultCopilotLayout(), true},
+		{"cursor", repogov.DefaultCursorLayout(), true},
+		{"windsurf", repogov.DefaultWindsurfLayout(), true},
+		{"claude", repogov.DefaultClaudeLayout(), true},
+		{"kiro", repogov.DefaultKiroLayout(), true},
+		{"gemini", repogov.DefaultGeminiLayout(), true},
+		{"continue", repogov.DefaultContinueLayout(), true},
+		{"cline", repogov.DefaultClineLayout(), true},
+		{"roocode", repogov.DefaultRooCodeLayout(), true},
+		{"jetbrains", repogov.DefaultJetBrainsLayout(), true},
+		{"zed", repogov.DefaultZedLayout(), true},
 	}
 }
 
 // allRepoSchemas returns all repository platform schemas in a stable order.
 func allRepoSchemas() []platformEntry {
 	return []platformEntry{
-		{"bitbucket", repogov.DefaultBitbucketLayout()},
-		{"github", repogov.DefaultGitHubLayout()},
-		{"gitlab", repogov.DefaultGitLabLayout()},
-		{"root", repogov.DefaultRootLayout()},
+		{"bitbucket", repogov.DefaultBitbucketLayout(), true},
+		{"github", repogov.DefaultGitHubLayout(), true},
+		{"gitlab", repogov.DefaultGitLabLayout(), true},
+		{"root", repogov.DefaultRootLayout(), true},
 	}
 }
 
@@ -581,6 +603,7 @@ func resolvePlatform(name string) (repogov.LayoutSchema, string) {
 // .gitlab/, bitbucket-pipelines.*).
 func collectSchemas(root, agentFlag, platformFlag string, stderr io.Writer) ([]platformEntry, int) {
 	var entries []platformEntry
+	allAgents, allPlatforms := listContainsAll(agentFlag), listContainsAll(platformFlag)
 
 	// Parse -agent names.
 	if agentFlag != "" {
@@ -603,7 +626,7 @@ func collectSchemas(root, agentFlag, platformFlag string, stderr io.Writer) ([]p
 				fmt.Fprintln(stderr, errMsg)
 				return nil, 2
 			}
-			entries = append(entries, platformEntry{name, schema})
+			entries = append(entries, platformEntry{name, schema, allAgents})
 		}
 	}
 
@@ -622,7 +645,7 @@ func collectSchemas(root, agentFlag, platformFlag string, stderr io.Writer) ([]p
 				detected := repogov.DetectPlatforms(root)
 				for _, d := range detected {
 					schema, _ := resolvePlatform(d)
-					entries = append(entries, platformEntry{d, schema})
+					entries = append(entries, platformEntry{d, schema, allPlatforms})
 				}
 				continue
 			}
@@ -635,7 +658,7 @@ func collectSchemas(root, agentFlag, platformFlag string, stderr io.Writer) ([]p
 				fmt.Fprintln(stderr, errMsg)
 				return nil, 2
 			}
-			entries = append(entries, platformEntry{name, schema})
+			entries = append(entries, platformEntry{name, schema, allPlatforms})
 		}
 	}
 
@@ -677,7 +700,6 @@ func runLayout(root, configPath, agentFlag, platformFlag string, quiet, jsonOut 
 		}
 	}
 
-	// When -agent all (or default), skip absent platforms gracefully.
 	// "all" is honored anywhere in a comma-separated list (e.g.
 	// -agent all,claude), not just as the sole value.
 	isAll := listContainsAll(agentFlag) || (agentFlag == "" && platformFlag == "")
@@ -687,16 +709,8 @@ func runLayout(root, configPath, agentFlag, platformFlag string, quiet, jsonOut 
 		code := 0
 		for i := range entries {
 			p := &entries[i]
-			// Skip absent platforms when running "all".
-			if isAll {
-				platformRoot := filepath.Join(root, filepath.FromSlash(p.schema.Root))
-				if p.schema.Root == "." {
-					if !anyRequiredFileExists(root, p.schema.Required) {
-						continue
-					}
-				} else if _, statErr := os.Stat(platformRoot); os.IsNotExist(statErr) {
-					continue
-				}
+			if p.fromAll && platformAbsent(root, p) {
+				continue
 			}
 			schema := p.schema
 			if cfg.SkipFrontmatter {
@@ -712,6 +726,9 @@ func runLayout(root, configPath, agentFlag, platformFlag string, quiet, jsonOut 
 			// never creates or modifies settings files.
 			if p.schema.Root == ".claude" {
 				results = append(results, repogov.CheckClaudeSettings(root)...)
+			}
+			if results == nil {
+				results = []repogov.LayoutResult{} // an array, never null
 			}
 			out[p.name] = results
 			if !repogov.LayoutPassed(results) {
@@ -743,15 +760,8 @@ func runLayout(root, configPath, agentFlag, platformFlag string, quiet, jsonOut 
 	code = 0
 	for i := range entries {
 		p := &entries[i]
-		if isAll {
-			platformRoot := filepath.Join(root, filepath.FromSlash(p.schema.Root))
-			if p.schema.Root == "." {
-				if !anyRequiredFileExists(root, p.schema.Required) {
-					continue
-				}
-			} else if _, statErr := os.Stat(platformRoot); os.IsNotExist(statErr) {
-				continue
-			}
+		if p.fromAll && platformAbsent(root, p) {
+			continue
 		}
 		schema := p.schema
 		if cfg.SkipFrontmatter {

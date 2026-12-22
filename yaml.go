@@ -141,7 +141,10 @@ func unmarshalYAML(data []byte, cfg *Config) error {
 				ruleDst = &cfg.Rules
 			case "max_bytes":
 				sec = sMaxBytes
-				cfg.MaxBytes = []Rule{}
+				cfg.MaxBytes = nil // a bare key means the defaults, as for rules
+				if val == "[]" {
+					cfg.MaxBytes = []Rule{} // explicit empty: no byte limits
+				}
 				ruleDst = &cfg.MaxBytes
 			case "files":
 				sec = sFiles
@@ -278,7 +281,9 @@ func marshalYAML(cfg Config) ([]byte, error) { //nolint:gocritic // hugeParam: i
 		}
 	}
 
-	if cfg.IncludeExts != nil {
+	if cfg.IncludeExts != nil && len(cfg.IncludeExts) == 0 {
+		fmt.Fprintln(&b, "include_exts: []") // explicit empty: scan everything
+	} else if len(cfg.IncludeExts) > 0 {
 		fmt.Fprintln(&b, "include_exts:")
 		for _, e := range cfg.IncludeExts {
 			fmt.Fprintf(&b, "  - %s\n", yamlQuote(e))
@@ -359,24 +364,27 @@ func yamlSplitKV(s string) (string, string, bool) {
 	return "", "", false
 }
 
-// yamlStripComment removes a trailing # comment from a YAML line,
-// preserving # characters inside quoted strings.
+// yamlStripComment removes a trailing # comment from a YAML line, preserving
+// # characters inside quoted scalars. A quote opens a scalar only at its start
+// (so the apostrophe in "don't" is text), and an escaped quote (\" in a
+// double-quoted scalar, a doubled one in a single-quoted scalar) does not
+// close it.
 func yamlStripComment(line string) string {
-	inSingle, inDouble := false, false
-	for i, ch := range line {
-		switch ch {
-		case '\'':
-			if !inDouble {
-				inSingle = !inSingle
+	var quote byte // the open quote, or 0
+	for i := 0; i < len(line); i++ {
+		c := line[i]
+		atStart := i == 0 || line[i-1] == ' ' || line[i-1] == '\t'
+		switch {
+		case quote == '"' && c == '\\', quote == '\'' && c == '\'' && i+1 < len(line) && line[i+1] == '\'':
+			i++ // an escape pair: skip its second byte
+		case quote != 0:
+			if c == quote {
+				quote = 0
 			}
-		case '"':
-			if !inSingle {
-				inDouble = !inDouble
-			}
-		case '#':
-			if !inSingle && !inDouble && (i == 0 || line[i-1] == ' ' || line[i-1] == '\t') {
-				return line[:i]
-			}
+		case atStart && (c == '"' || c == '\''):
+			quote = c
+		case atStart && c == '#':
+			return line[:i]
 		}
 	}
 	return line

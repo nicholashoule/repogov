@@ -95,11 +95,12 @@ func cursorPlainMarkdownResults(root string) []LayoutResult {
 // .agent/rules) directory found under root.
 func antigravityRuleResults(root string) []LayoutResult {
 	var dirs []string
-	_ = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+	walk := walkRoot(root)
+	_ = filepath.WalkDir(walk, func(path string, d fs.DirEntry, err error) error {
 		if err != nil || !d.IsDir() {
 			return nil
 		}
-		if path != root {
+		if path != walk {
 			if pitfallSkipDirs[d.Name()] {
 				return filepath.SkipDir
 			}

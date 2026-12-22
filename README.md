@@ -111,7 +111,7 @@ Create `.github/repogov-config.json` (or `repogov-config.json` at the repo root)
   "language": "en-US",
   "default": 500,
   "warning_threshold": "85%",
-  "skip_dirs": [".git", "vendor", "workflows"],
+  "skip_dirs": [".git", "node_modules", "vendor", "workflows"],
   "include_exts": [".md", ".mdc"],
   "descriptive_names": false,
   "skip_frontmatter": false,
@@ -142,7 +142,7 @@ generated `_agent_hints` block) are metadata and are ignored, as is a top-level
 | `language` | `en-US` | Prose language as a BCP 47 tag (missing or empty means `en-US`); see [Prose Language](#prose-language) |
 | `default` | `500` | Fallback line limit |
 | `warning_threshold` | `85` | Percent of a limit at which WARN begins (`85` or `"85%"`) |
-| `skip_dirs` | `.git`, `vendor`, `workflows` | Directory names never entered |
+| `skip_dirs` | `.git`, `node_modules`, `vendor`, `workflows` | Directory names never entered below the root |
 | `include_exts` | `.md`, `.mdc` | Extensions scanned; `[]` scans everything |
 | `rules` | agent rule globs | Glob line limits, first match wins; checked before the built-in rules (`[]` opts out of them) |
 | `max_bytes` | `AGENTS.md`, `GEMINI.md`, `.agents/rules/*.md` | Glob byte limits; checked before the built-in ones (`[]` disables) |
@@ -234,7 +234,8 @@ first match wins:
 
 So a rule you write outranks every built-in limit, and an agent's built-in rules still
 govern its own directory when your `rules` cover only another agent; adding an agent
-never requires editing the config. `"rules": []` opts out of the built-in rules
+never requires editing the config. `init` therefore writes no copy of them: add `rules`,
+`files` or `max_bytes` only for limits of your own. `"rules": []` opts out of the built-in rules
 (`"max_bytes": []` likewise for byte limits). A limit of 0 exempts the file (status =
 SKIP); its lines are still counted and the reason is shown.
 
@@ -396,7 +397,7 @@ func main() {
 | Code | Meaning |
 |------|---------|
 | `0` | All checks passed (WARN does not fail) |
-| `1` | One or more checks failed (FAIL), or `validate` found an error (with `-json` or `-quiet`, any violation) |
+| `1` | One or more checks failed (FAIL), or `validate` found an error (warnings never fail) |
 | `2` | Usage or configuration error: unknown flag, subcommand or argument; unreadable or invalid config; explicit `-config` not found; unknown `-language` |
 
 ## Development

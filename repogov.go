@@ -125,7 +125,8 @@ type Config struct {
 	// Default: [".md", ".mdc"].
 	IncludeExts []string `json:"include_exts"`
 
-	// SkipDirs lists directory names to skip during directory walks.
+	// SkipDirs lists directory names to skip during directory walks. They
+	// apply below the scanned root, never to the root itself.
 	SkipDirs []string `json:"skip_dirs"`
 
 	// Rules are glob-based limit rules evaluated in order. The first
@@ -276,7 +277,7 @@ func DefaultConfig() Config {
 		WarningThreshold: defaultWarningThreshold,
 		Language:         DefaultLanguage,
 		IncludeExts:      []string{".md", ".mdc"},
-		SkipDirs:         []string{".git", "vendor", "workflows"},
+		SkipDirs:         []string{".git", "node_modules", "vendor", "workflows"},
 		Rules: []Rule{
 			{Glob: ".github/rules/*.md", Limit: RuleLimit(300)},
 			{Glob: ".cursor/rules/*.md", Limit: RuleLimit(300)},

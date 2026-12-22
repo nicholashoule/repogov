@@ -7,15 +7,11 @@ This file provides repository-level context to GitHub Copilot and compatible AI 
 {{- end}}
 
 ## Context
-{{- if .InstructionsDir}}
 - Project overview: [README.md](../README.md)
 - Extended documentation: [docs/](../docs/)
+{{- if .InstructionsDir}}
 - Scoped rule files: [{{.Root}}/{{.InstructionsDir}}/]({{.InstructionsDir}}/)
 - {{.NamingHint}}
-{{- else}}
-- Project overview: [README.md](../README.md)
-- Extended documentation: [docs/](../docs/)
-- Scoped rule files: [{{.Root}}/rules/](rules/)
 {{- end}}
 
 ## File Constraints

@@ -437,12 +437,12 @@ func locateTopLevelKey(data []byte, key string) (start, end int, found, otherKey
 		return
 	}
 	for dec.More() {
+		before := int(dec.InputOffset())
 		var tok json.Token
 		if tok, err = dec.Token(); err != nil {
 			return
 		}
 		name, _ := tok.(string)
-		keyEnd := int(dec.InputOffset())
 		var raw json.RawMessage
 		if err = dec.Decode(&raw); err != nil && err != io.EOF {
 			return
@@ -452,8 +452,10 @@ func locateTopLevelKey(data []byte, key string) (start, end int, found, otherKey
 			otherKeys = true
 			continue
 		}
-		quoted, _ := json.Marshal(key)
-		start = bytes.LastIndex(data[:keyEnd], quoted)
+		// Only whitespace and a comma separate the previous token from the
+		// key's opening quote. Searching for the key's text instead would miss
+		// one written with escapes ("\u005fagent_hints").
+		start = before + bytes.IndexByte(data[before:], '"')
 		end = int(dec.InputOffset())
 		found = true
 	}

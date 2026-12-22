@@ -407,7 +407,8 @@ func countWideLinesFrom(r io.Reader, prefix []byte, unit int, bigEndian bool) (i
 // CheckDir walks a directory tree rooted at root, checks every file
 // matching the given extensions (e.g., []string{".md"}), and returns
 // results. An empty or nil extensions slice checks all files.
-// Directories listed in cfg.SkipDirs are not entered.
+// Directories listed in cfg.SkipDirs are not entered; root itself is always
+// scanned, whatever its name, and may be a symlink to a directory.
 func CheckDir(root string, exts []string, cfg Config) ([]Result, error) { //nolint:gocritic // hugeParam: stable public API
 	return CheckDirContext(context.Background(), root, exts, cfg)
 }
@@ -435,7 +436,8 @@ func CheckDirContext(ctx context.Context, root string, exts []string, cfg Config
 
 	var results []Result
 
-	err := filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
+	walk := walkRoot(root)
+	err := filepath.WalkDir(walk, func(path string, d os.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
@@ -448,7 +450,10 @@ func CheckDirContext(ctx context.Context, root string, exts []string, cfg Config
 		}
 
 		if d.IsDir() {
-			if skipSet[d.Name()] {
+			// SkipDirs names directories inside the repository. Matching the
+			// root too would scan nothing, and pass, in a checkout that happens
+			// to be called "workflows" or "vendor".
+			if path != walk && skipSet[d.Name()] {
 				return filepath.SkipDir
 			}
 			return nil
@@ -485,6 +490,21 @@ func CheckDirContext(ctx context.Context, root string, exts []string, cfg Config
 	})
 
 	return results, err
+}
+
+// walkRoot returns root in a form [filepath.WalkDir] descends into. WalkDir
+// does not follow a root that is itself a symlink (or a Windows junction): it
+// would visit nothing and the check would pass vacuously. A trailing separator
+// makes the operating system resolve the link; links below root are still
+// never followed.
+func walkRoot(root string) string {
+	if info, err := os.Lstat(root); err != nil || info.IsDir() {
+		return root
+	}
+	if info, err := os.Stat(root); err == nil && info.IsDir() {
+		return root + string(filepath.Separator)
+	}
+	return root
 }
 
 // clampInt converts a file size to int without overflow on 32-bit platforms.

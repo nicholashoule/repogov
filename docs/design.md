@@ -59,7 +59,7 @@ in repo root then `.github/`):
   "language": "en-US",
   "default": 500,
   "warning_threshold": "85%",
-  "skip_dirs": [".git", "vendor", "workflows"],
+  "skip_dirs": [".git", "node_modules", "vendor", "workflows"],
   "include_exts": [".md", ".mdc"],
   "descriptive_names": false,
   "skip_frontmatter": false,

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -221,36 +222,40 @@ func TestInitLayout_CopilotInstructionsLineLimit(t *testing.T) {
 	}
 }
 
-func TestInitLayout_SeededConfigOnlyContainsPlatformRules(t *testing.T) {
-	root := t.TempDir()
-	schema := repogov.DefaultCopilotLayout()
-
-	_, err := repogov.InitLayout(root, schema)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	data, err := os.ReadFile(filepath.Join(root, ".github", "repogov-config.json"))
-	if err != nil {
-		t.Fatal("repogov-config.json was not created")
-	}
-	// Inspect only the functional keys: the "_agent_hints" guidance block is
-	// free text and may legitimately mention other platforms' paths.
-	var parsed map[string]json.RawMessage
-	if err := json.Unmarshal(data, &parsed); err != nil {
-		t.Fatal(err)
-	}
-	content := string(parsed["rules"]) + string(parsed["files"])
-
-	// Only .github/ rules should be present.
-	for _, foreign := range []string{".cursor/", ".windsurf/", ".claude/"} {
-		if strings.Contains(content, foreign) {
-			t.Errorf("seeded config should not contain %s rules when initializing github platform", foreign)
+// A seeded config holds no copy of the built-in limits: LoadConfig layers them
+// under it. A copy would outrank a later change to a built-in, and an empty
+// "rules" list would opt out of them all.
+func TestInitLayout_SeededConfigOmitsBuiltinLimits(t *testing.T) {
+	for _, schema := range []repogov.LayoutSchema{
+		repogov.DefaultCopilotLayout(), repogov.DefaultClaudeLayout(), repogov.DefaultZedLayout(),
+		repogov.DefaultGeminiLayout(), repogov.DefaultGitLabLayout(),
+	} {
+		root := t.TempDir()
+		if _, err := repogov.InitLayout(root, schema); err != nil {
+			t.Fatal(err)
 		}
-	}
-	// The .github/rules rule should be present.
-	if !strings.Contains(content, ".github/rules/") {
-		t.Error("seeded config should contain .github/rules/ rule")
+		p := repogov.FindConfig(root)
+		data, err := os.ReadFile(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var parsed map[string]json.RawMessage
+		if err := json.Unmarshal(data, &parsed); err != nil {
+			t.Fatal(err)
+		}
+		for _, key := range []string{"rules", "max_bytes", "files"} {
+			if v, ok := parsed[key]; ok {
+				t.Errorf("%s: seeded config has %s: %s", schema.Root, key, v)
+			}
+		}
+		cfg, err := repogov.LoadConfig(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		def := repogov.DefaultConfig()
+		if !reflect.DeepEqual(cfg, def) {
+			t.Errorf("%s: seeded config loads as\n%+v\nwant the defaults\n%+v", schema.Root, cfg, def)
+		}
 	}
 }
 

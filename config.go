@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 )
 
@@ -360,8 +361,15 @@ func ValidateConfig(cfg Config) []Violation { //nolint:gocritic // hugeParam: st
 		}
 	}
 
-	// Files validation.
-	for path, limit := range cfg.Files {
+	// Files validation, in sorted order: map order is random, and the report
+	// must read the same on every run.
+	filePaths := make([]string, 0, len(cfg.Files))
+	for path := range cfg.Files {
+		filePaths = append(filePaths, path)
+	}
+	sort.Strings(filePaths)
+	for _, path := range filePaths {
+		limit := cfg.Files[path]
 		field := fmt.Sprintf("files[%q]", path)
 		if path == "" {
 			vs = append(vs, Violation{
@@ -438,7 +446,8 @@ func ValidateConfig(cfg Config) []Violation { //nolint:gocritic // hugeParam: st
 	// higher limit may indicate a misconfiguration. Matching uses the same
 	// implementation as [ResolveLimit] (ruleGlobMatches) so warnings agree
 	// with resolution behavior, including trailing-slash directory globs.
-	for path, limit := range cfg.Files {
+	for _, path := range filePaths {
+		limit := cfg.Files[path]
 		for _, r := range cfg.Rules {
 			if ruleGlobMatches(r.Glob, path) {
 				if r.Limit != nil && *r.Limit > 0 && limit > *r.Limit {

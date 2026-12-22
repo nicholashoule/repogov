@@ -15,6 +15,15 @@
 // [UpgradeConfigWithLanguage] refresh the "_agent_hints" block (and set the
 // language key) of an existing config as a textual edit.
 //
+//   - [CheckFile] checks a single file against its resolved limit.
+//   - [CheckDir] walks a directory tree and checks every file matching
+//     the given extensions.
+//   - [CheckDirContext] is like [CheckDir] but accepts a [context.Context]
+//     for cancellation support.
+//   - [ResolveLimit] returns the effective limit for a path given the config.
+//   - [CountLines] counts lines using buffered I/O without loading the
+//     entire file into memory.
+//
 // # Prose Language
 //
 // [Config.Language] is the BCP 47 tag of the natural language of the
@@ -24,15 +33,6 @@
 // agent instruction file carries. The default is [DefaultLanguage] (en-US):
 // a missing or empty key means en-US. [CheckAgentsMdLanguage] warns when an
 // existing AGENTS.md does not state the language.
-//
-//   - [CheckFile] checks a single file against its resolved limit.
-//   - [CheckDir] walks a directory tree and checks every file matching
-//     the given extensions.
-//   - [CheckDirContext] is like [CheckDir] but accepts a [context.Context]
-//     for cancellation support.
-//   - [ResolveLimit] returns the effective limit for a path given the config.
-//   - [CountLines] counts lines using buffered I/O without loading the
-//     entire file into memory.
 //
 // # Layout Governance
 //

@@ -79,7 +79,7 @@ func TestLoadConfig_EmptyListOptsOutOfBuiltins(t *testing.T) {
 	}
 }
 
-// Regression (second agent): init for Copilot writes a config with only the
+// Regression (second agent): init for Copilot wrote a config with only the
 // Copilot rule; after init for Claude, a Claude rule file over the Claude
 // limit must fail instead of passing against the default.
 func TestInit_SecondAgentKeepsItsBuiltinRules(t *testing.T) {

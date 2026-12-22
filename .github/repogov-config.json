@@ -27,15 +27,8 @@
   "language": "en-US",
   "default": 500,
   "descriptive_names": false,
+  "skip_frontmatter": false,
   "warning_threshold": "85%",
-  "skip_dirs": [".git", "vendor", "workflows", "tmp"],
-  "include_exts": [".md", ".mdc"],
-  "rules": [
-    {"glob": ".github/rules/*.md", "limit": 300}
-  ],
-  "files": {
-    ".github/copilot-instructions.md": 50,
-    ".github/rules/memory.md": 200,
-    "AGENTS.md": 200
-  }
+  "skip_dirs": [".git", "node_modules", "vendor", "workflows", "tmp"],
+  "include_exts": [".md", ".mdc"]
 }
