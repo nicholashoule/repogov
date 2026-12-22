@@ -406,6 +406,8 @@ make clean      # Remove the built binary
 make hooks      # Install the pre-commit hook (see docs/git-hooks.md)
 ```
 
+Pushing a version tag publishes the release: [docs/release.md](docs/release.md).
+
 ## License
 
 Apache License 2.0 -- see [LICENSE](LICENSE).
