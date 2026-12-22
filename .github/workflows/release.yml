@@ -1,0 +1,68 @@
+# Release: when a version tag is pushed, publish a GitHub Release with the tag's
+# CHANGELOG.md section as its notes. The tag itself is the release for Go, so
+# there is nothing to build. See docs/release.md.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    name: Release ${{ github.ref_name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write # create the Release
+    env:
+      TAG: ${{ github.ref_name }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          # The whole history, so the next step can find the tag on main.
+          fetch-depth: 0
+          persist-credentials: false
+
+      # Versions are tagged on main after merging, so a tag anywhere else would
+      # publish code that never passed CI on main.
+      - name: Check the tag is on main
+        run: |
+          if ! git merge-base --is-ancestor HEAD origin/main; then
+            echo "::error::$TAG is not on main; tag a commit on main after merging"
+            exit 1
+          fi
+
+      - name: Set up Go
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version: stable
+          cache: false
+
+      # Fails when CHANGELOG.md has no section for the version.
+      - name: Write the notes
+        run: |
+          go run ./tools/release "$TAG" > "$RUNNER_TEMP/notes.md"
+          cat "$RUNNER_TEMP/notes.md"
+
+      # A tag with a pre-release part, such as v1.0.0-rc.1, makes a pre-release.
+      # A Release that already exists, such as one made by hand, is given the
+      # title and notes a fresh run would give it.
+      - name: Publish the Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          prerelease=false
+          if [[ $TAG == *-* ]]; then
+            prerelease=true
+          fi
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release edit "$TAG" --title "$TAG" --notes-file "$RUNNER_TEMP/notes.md" --prerelease="$prerelease"
+          else
+            gh release create "$TAG" --verify-tag --title "$TAG" --notes-file "$RUNNER_TEMP/notes.md" --prerelease="$prerelease"
+          fi
