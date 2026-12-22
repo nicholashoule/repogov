@@ -118,7 +118,7 @@ func LoadConfig(path string) (Config, error) {
 // messages cite as rules[i] -- are unchanged.
 func appendMissingRules(user, builtin []Rule) []Rule {
 	have := make(map[string]bool, len(user))
-	out := make([]Rule, 0, len(user)+len(builtin))
+	out := make([]Rule, 0, len(user))
 	for _, r := range user {
 		have[r.Glob] = true
 		out = append(out, r)
