@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/nicholashoule/repogov"
 )
 
 // -------------------------------------------------------------------
@@ -152,7 +154,7 @@ func TestScaffold_Copilot_Init_Descriptive(t *testing.T) {
 
 // TestScaffold_Copilot_Init_Instructions verifies that when .github/instructions/
 // already has content, init detects it, sets descriptive_names=true, and generates
-// a config that references only instructions/ paths — not rules/ duplicates.
+// a config whose limits cover instructions/.
 // Template files are not re-seeded into a non-empty directory (by design);
 // the test focuses on config correctness and AGENTS.md links.
 func TestScaffold_Copilot_Init_Instructions(t *testing.T) {
@@ -189,12 +191,14 @@ func TestScaffold_Copilot_Init_Instructions(t *testing.T) {
 	assertValidJSON(t, cfgPath)
 	assertFileContains(t, cfgPath, `"descriptive_names": true`)
 
-	// Config must reference instructions/ paths, not rules/ paths.
-	assertFileContains(t, cfgPath, ".github/instructions/memory.instructions.md")
-	assertFileNotContains(t, cfgPath, ".github/rules/memory")
-
-	// Rules glob is always .github/rules/*.md (harmless when dir absent).
-	assertFileContains(t, cfgPath, ".github/rules/*.md")
+	// The built-in limit for the instructions/ memory file applies.
+	cfg, err := repogov.LoadConfig(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := repogov.ResolveLimit(".github/instructions/memory.instructions.md", cfg); got != 200 {
+		t.Errorf("memory.instructions.md limit = %d, want 200", got)
+	}
 
 	// AGENTS.md must reference instructions/, not rules/.
 	agPath := filepath.Join(root, "AGENTS.md")

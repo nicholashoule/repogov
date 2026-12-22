@@ -175,20 +175,17 @@ func TestByteLimit_ConfigRoundTripAndValidation(t *testing.T) {
 	}
 }
 
-func TestByteLimit_GeneratedConfigIncludesMaxBytes(t *testing.T) {
+// The built-in byte limits apply under a freshly generated config.
+func TestByteLimit_AppliesUnderGeneratedConfig(t *testing.T) {
 	root := t.TempDir()
 	if _, err := repogov.InitLayout(root, repogov.DefaultCopilotLayout()); err != nil {
 		t.Fatal(err)
 	}
-	data, err := os.ReadFile(filepath.Join(root, ".github", "repogov-config.json"))
+	cfg, err := repogov.LoadConfig(filepath.Join(root, ".github", "repogov-config.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg, err := repogov.LoadConfig(filepath.Join(root, ".github", "repogov-config.json"))
-	if err != nil || !strings.Contains(string(data), `"max_bytes"`) {
-		t.Fatalf("generated config lacks max_bytes: %v\n%s", err, data)
-	}
 	if repogov.ResolveByteLimit("AGENTS.md", cfg) != 24000 {
-		t.Error("cross-agent AGENTS.md byte rule should be generated")
+		t.Error("the built-in AGENTS.md byte limit should apply")
 	}
 }

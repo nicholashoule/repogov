@@ -11,7 +11,9 @@ package repogov
 // It recognizes common root-level files shared across GitHub and GitLab
 // conventions, and marks well-known subdirectories as managed so their contents
 // do not produce unexpected-file warnings. No files are required; all entries
-// are optional. Use -agent root to validate or scaffold the root layout.
+// are optional. Use -platform root to validate
+// or scaffold the root layout. The naming rule applies to files at the root
+// itself; the contents of the recognized subdirectories are not enforced.
 func DefaultRootLayout() LayoutSchema {
 	return LayoutSchema{
 		Root:     ".",
@@ -69,15 +71,36 @@ func DefaultRootLayout() LayoutSchema {
 		Naming: NamingRule{
 			Case: "lowercase",
 			Exceptions: []string{
+				"AGENT.md",
 				"AGENTS.md",
+				"AUTHORS",
 				"CHANGELOG.md",
+				"CLAUDE.md",
+				"CMakeLists.txt",
+				"CODEOWNERS",
 				"CODE_OF_CONDUCT.md",
 				"CONTRIBUTING.md",
+				"Cargo.lock",
+				"Cargo.toml",
+				"Dockerfile",
 				"GEMINI.md",
+				"Gemfile",
+				"Gemfile.lock",
+				"Jenkinsfile",
 				"LICENSE",
+				"LICENSE.md",
+				"LICENSE.txt",
+				"MAINTAINERS",
 				"Makefile",
+				"NOTICE",
+				"Pipfile",
+				"Pipfile.lock",
+				"Procfile",
 				"README.md",
+				"Rakefile",
 				"SECURITY.md",
+				"SUPPORT.md",
+				"Vagrantfile",
 			},
 		},
 	}
@@ -205,7 +228,8 @@ func DefaultWindsurfLayout() LayoutSchema {
 // platform conventions. It expects a .github/ directory with subdirectories
 // for issue templates, pull request templates, and workflows. This schema
 // validates the platform-level structure (templates, CI, community health
-// files); use [DefaultCopilotLayout] for Copilot-specific instruction files.
+// files); it recognizes Copilot's instruction files without enforcing them, so use
+// [DefaultCopilotLayout] to check those.
 func DefaultGitHubLayout() LayoutSchema {
 	return LayoutSchema{
 		Root:     ".github",
@@ -219,6 +243,7 @@ func DefaultGitHubLayout() LayoutSchema {
 			"PULL_REQUEST_TEMPLATE.md",
 			"SECURITY.md",
 			"SUPPORT.md",
+			"copilot-instructions.md",
 			"dependabot.yml",
 			"pull_request_template.md",
 			"repogov-config.json",
@@ -236,6 +261,15 @@ func DefaultGitHubLayout() LayoutSchema {
 				Glob:        "",
 				Min:         0,
 				Description: "GitHub pull request templates",
+				NoCreate:    true,
+			},
+			// Copilot's scoped rules: enforced by DefaultCopilotLayout.
+			"instructions": {
+				Description: "Copilot scoped instruction files (recognized; contents not enforced)",
+				NoCreate:    true,
+			},
+			"rules": {
+				Description: "Copilot scoped rule files (recognized; contents not enforced)",
 				NoCreate:    true,
 			},
 			"workflows": {

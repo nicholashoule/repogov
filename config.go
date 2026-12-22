@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 )
 
@@ -23,12 +25,19 @@ var configNames = []string{
 // LoadConfig reads a configuration file from path and returns a [Config].
 // JSON and YAML formats are supported, detected by file extension
 // (.yaml/.yml for YAML, everything else as JSON). Missing fields are
-// filled from [DefaultConfig]. If the file does not exist, [DefaultConfig]
+// filled from [DefaultConfig], and the built-in limits are layered under the
+// user's: the user's files, the user's rules, the built-in files, the
+// built-in rules, then default (see [Config.Rules]). If the file does not
+// exist, [DefaultConfig]
 // is returned with a nil error, making configuration optional for callers.
+// A symlink or special file is refused without being read, as is a file
+// over 4 MiB: the config may come from an untrusted pull request, and a
+// parse error quotes the offending line, so a config linked to a secrets
+// file would print that secret to the CI log.
 func LoadConfig(path string) (Config, error) {
 	def := DefaultConfig()
 
-	data, err := os.ReadFile(path)
+	data, err := readConfigFile(path)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return def, nil
@@ -67,24 +76,69 @@ func LoadConfig(path string) (Config, error) {
 	if cfg.IncludeExts == nil {
 		cfg.IncludeExts = def.IncludeExts
 	}
-	if cfg.Rules == nil {
+	// The built-in limits are a layer under the user's, never a replacement.
+	// ResolveLimit consults, first match wins: the user's files, the user's
+	// rules, the built-in files, the built-in rules, then default. So an
+	// agent's built-in rules still govern its own directory when the config
+	// lists rules only for another agent, and nothing has to be written to
+	// the config to add an agent. An omitted list means the built-ins only;
+	// an explicit empty list ([]) opts out of the built-in rules entirely.
+	userRules := cfg.Rules
+	switch {
+	case cfg.Rules == nil:
 		cfg.Rules = def.Rules
+	case len(cfg.Rules) > 0:
+		cfg.Rules = appendMissingRules(cfg.Rules, def.Rules)
 	}
-	if cfg.MaxBytes == nil {
+	switch {
+	case cfg.MaxBytes == nil:
 		cfg.MaxBytes = def.MaxBytes
+	case len(cfg.MaxBytes) > 0:
+		cfg.MaxBytes = appendMissingRules(cfg.MaxBytes, def.MaxBytes)
 	}
-	// Merge default file entries; user entries take precedence.
+	// Built-in file entries join the user's, unless the user already lists
+	// the path or one of the user's rules matches it: a rule the user wrote
+	// outranks a built-in per-file limit.
 	if cfg.Files == nil {
-		cfg.Files = def.Files
-	} else {
-		for k, v := range def.Files {
-			if _, ok := cfg.Files[k]; !ok {
-				cfg.Files[k] = v
-			}
+		cfg.Files = make(map[string]int, len(def.Files))
+	}
+	for k, v := range def.Files {
+		if _, ok := cfg.Files[k]; ok || anyRuleMatches(userRules, k) {
+			continue
 		}
+		cfg.Files[k] = v
 	}
 
 	return cfg, nil
+}
+
+// appendMissingRules returns the user's rules followed by each built-in rule
+// whose glob the user does not already list. The user's rules come first, so
+// they win wherever both match (first match wins), and their indices -- which
+// messages cite as rules[i] -- are unchanged.
+func appendMissingRules(user, builtin []Rule) []Rule {
+	have := make(map[string]bool, len(user))
+	out := make([]Rule, 0, len(user))
+	for _, r := range user {
+		have[r.Glob] = true
+		out = append(out, r)
+	}
+	for _, r := range builtin {
+		if !have[r.Glob] {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+// anyRuleMatches reports whether any of rules matches path.
+func anyRuleMatches(rules []Rule, path string) bool {
+	for _, r := range rules {
+		if ruleGlobMatches(r.Glob, path) {
+			return true
+		}
+	}
+	return false
 }
 
 // decodeConfigJSON decodes a JSON config into cfg strictly: an unknown
@@ -114,13 +168,43 @@ func decodeConfigJSON(data []byte, cfg *Config) error {
 	return nil
 }
 
+// readConfigFile reads a config file that is a regular file of at most
+// [maxConfigBytes] bytes; anything else is an error and is never opened.
+func readConfigFile(path string) ([]byte, error) {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("%s is not a regular file (symlink or special file); not read", path)
+	}
+	if info.Size() > maxConfigBytes {
+		return nil, fmt.Errorf("%s is %d bytes; refusing to read a config over %d bytes", path, info.Size(), maxConfigBytes)
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, maxConfigBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(data) > maxConfigBytes { // grew after the Lstat
+		return nil, fmt.Errorf("%s is over %d bytes; not read", path, maxConfigBytes)
+	}
+	return data, nil
+}
+
 // FindConfig searches for a repogov configuration file relative to root.
 // It checks the repo root first, then .github/, returning the first file
 // found. Within each location it tries filenames in order:
 // repogov-config.json, repogov-config.yaml, repogov-config.yml.
 // Returns an empty string if no config file exists.
 //
-// Precedence: repo root over .github/, JSON over YAML.
+// Precedence: repo root over .github/, JSON over YAML. Discovery uses
+// os.Lstat, so a symlinked or dangling config is found and then refused by
+// [LoadConfig] rather than silently skipped.
 func FindConfig(root string) string {
 	dirs := []string{
 		root,
@@ -129,7 +213,7 @@ func FindConfig(root string) string {
 	for _, dir := range dirs {
 		for _, name := range configNames {
 			p := filepath.Join(dir, name)
-			if _, err := os.Stat(p); err == nil {
+			if _, err := os.Lstat(p); err == nil {
 				return p
 			}
 		}
@@ -150,7 +234,7 @@ func FindAllConfigs(root string) []string {
 	for _, dir := range dirs {
 		for _, name := range configNames {
 			p := filepath.Join(dir, name)
-			if _, err := os.Stat(p); err == nil {
+			if _, err := os.Lstat(p); err == nil {
 				found = append(found, p)
 			}
 		}
@@ -277,8 +361,15 @@ func ValidateConfig(cfg Config) []Violation { //nolint:gocritic // hugeParam: st
 		}
 	}
 
-	// Files validation.
-	for path, limit := range cfg.Files {
+	// Files validation, in sorted order: map order is random, and the report
+	// must read the same on every run.
+	filePaths := make([]string, 0, len(cfg.Files))
+	for path := range cfg.Files {
+		filePaths = append(filePaths, path)
+	}
+	sort.Strings(filePaths)
+	for _, path := range filePaths {
+		limit := cfg.Files[path]
 		field := fmt.Sprintf("files[%q]", path)
 		if path == "" {
 			vs = append(vs, Violation{
@@ -355,7 +446,8 @@ func ValidateConfig(cfg Config) []Violation { //nolint:gocritic // hugeParam: st
 	// higher limit may indicate a misconfiguration. Matching uses the same
 	// implementation as [ResolveLimit] (ruleGlobMatches) so warnings agree
 	// with resolution behavior, including trailing-slash directory globs.
-	for path, limit := range cfg.Files {
+	for _, path := range filePaths {
+		limit := cfg.Files[path]
 		for _, r := range cfg.Rules {
 			if ruleGlobMatches(r.Glob, path) {
 				if r.Limit != nil && *r.Limit > 0 && limit > *r.Limit {

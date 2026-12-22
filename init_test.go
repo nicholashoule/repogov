@@ -3,6 +3,7 @@ package repogov_test
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/nicholashoule/repogov"
@@ -236,4 +237,41 @@ func TestInitLayout_JetBrainsSchema(t *testing.T) {
 	}
 	assertExists(t, filepath.Join(root, ".aiassistant"))
 	assertExists(t, filepath.Join(root, ".aiassistant", "rules"))
+}
+
+// Regression: init ranged over the schema's Dirs map, so the created-path
+// list (and init -json output) changed order from run to run.
+func TestInitLayoutAll_CreatedOrderIsStable(t *testing.T) {
+	schemas := []repogov.LayoutSchema{repogov.DefaultCopilotLayout(), repogov.DefaultClaudeLayout(), repogov.DefaultCursorLayout()}
+	first, err := repogov.InitLayoutAll(t.TempDir(), schemas)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 5; i++ {
+		got, err := repogov.InitLayoutAll(t.TempDir(), schemas)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Join(got, "\n") != strings.Join(first, "\n") {
+			t.Fatalf("run %d created a different order:\n%v\nvs\n%v", i, got, first)
+		}
+	}
+}
+
+// Regression: the multi-agent init seeded *.instructions.md files but wrote
+// "descriptive_names": false, so the config contradicted the files.
+func TestInitLayoutAll_DescriptiveConfigMatchesFiles(t *testing.T) {
+	root := t.TempDir()
+	cfg := repogov.DefaultConfig()
+	cfg.DescriptiveNames = true
+	if _, err := repogov.InitLayoutAllWithConfig(root, []repogov.LayoutSchema{repogov.DefaultCopilotLayout(), repogov.DefaultClaudeLayout()}, cfg); err != nil {
+		t.Fatal(err)
+	}
+	got, err := repogov.LoadConfig(filepath.Join(root, "repogov-config.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !got.DescriptiveNames {
+		t.Error("generated config has descriptive_names false after a descriptive init")
+	}
 }

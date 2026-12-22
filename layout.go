@@ -130,8 +130,12 @@ func CheckLayoutContext(ctx context.Context, root string, schema LayoutSchema) (
 	if schema.Root == "." && len(schema.Dirs) == 0 {
 		for _, req := range schema.Required {
 			filePath := filepath.Join(root, filepath.FromSlash(req))
-			if _, err := os.Stat(filePath); os.IsNotExist(err) {
+			// A directory of that name is not the file the agent reads.
+			if info, err := os.Stat(filePath); err != nil || info.IsDir() {
 				alt, why := presentAlternative(root, "", req, schema.Alternatives[req])
+				if err == nil && why == "" {
+					why = " (a directory has that name)"
+				}
 				if alt != "" {
 					results = append(results, LayoutResult{
 						Path:    req,
@@ -188,7 +192,11 @@ func CheckLayoutContext(ctx context.Context, root string, schema LayoutSchema) (
 
 	// Collect all files under the layout directory.
 	var allFiles []string
-	err := filepath.WalkDir(layoutDir, func(path string, d os.DirEntry, err error) error {
+	walk := layoutDir
+	if schema.Root == "." {
+		walk = walkRoot(layoutDir)
+	}
+	err := filepath.WalkDir(walk, func(path string, d os.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
@@ -222,7 +230,9 @@ func CheckLayoutContext(ctx context.Context, root string, schema LayoutSchema) (
 
 	// Classify each file.
 	for _, relPath := range allFiles {
-		dir := filepath.Dir(relPath)
+		// relPath and schema.Dirs keys use forward slashes on every platform,
+		// so split with path, not filepath.
+		dir := path.Dir(relPath)
 		if dir == "." {
 			dir = ""
 		}
@@ -232,7 +242,7 @@ func CheckLayoutContext(ctx context.Context, root string, schema LayoutSchema) (
 		if dirKey == "" {
 			dirKey = "."
 		}
-		name := filepath.Base(relPath)
+		name := path.Base(relPath)
 
 		// Silently skip .gitkeep and README.md files in managed directories;
 		// they are infrastructure created by 'repogov init' and should not
@@ -245,7 +255,11 @@ func CheckLayoutContext(ctx context.Context, root string, schema LayoutSchema) (
 		// toward that directory's minimum regardless of required/optional
 		// status.
 		inManagedDir := false
+		// managedElsewhere: under a NoCreate directory with no glob, whose
+		// contents this schema recognizes but does not enforce.
+		managedElsewhere := false
 		if rule, ok := schema.Dirs[dirKey]; ok {
+			managedElsewhere = rule.NoCreate && rule.Glob == ""
 			if rule.Glob == "" || matchGlob(rule.Glob, name) {
 				inManagedDir = true
 				dirFileCounts[dirKey]++
@@ -257,9 +271,10 @@ func CheckLayoutContext(ctx context.Context, root string, schema LayoutSchema) (
 		// files directly inside it. Without this, ".claude/rules/a.md" was
 		// reported as an unexpected file under the root layout.
 		if !inManagedDir {
-			for p := path.Dir(filepath.ToSlash(dir)); p != "." && p != "/" && p != ""; p = path.Dir(p) {
+			for p := path.Dir(dir); p != "." && p != "/" && p != ""; p = path.Dir(p) {
 				if rule, ok := schema.Dirs[p]; ok && rule.NoCreate && rule.Glob == "" {
 					inManagedDir = true
+					managedElsewhere = true
 					break
 				}
 			}
@@ -311,8 +326,11 @@ func CheckLayoutContext(ctx context.Context, root string, schema LayoutSchema) (
 		// Check YAML frontmatter requirements for managed directories.
 		checkManagedFrontmatter()
 
-		// Check naming conventions.
-		if schema.Naming.Case != "" && schema.Naming.Case != "any" {
+		// Check naming conventions, except where contents are not enforced:
+		// the root preset must not fail docs/ADR.md, nor a file in a project
+		// directory it does not know (already reported as unexpected).
+		notEnforced := managedElsewhere || (schema.Root == "." && dir != "" && !inManagedDir)
+		if !notEnforced && schema.Naming.Case != "" && schema.Naming.Case != "any" {
 			if !exceptionSet[relPath] && !exceptionSet[dir] && !exceptionSet[name] {
 				if violation := checkNaming(name, schema.Naming.Case); violation != "" {
 					results = append(results, LayoutResult{
@@ -346,7 +364,8 @@ func CheckLayoutContext(ctx context.Context, root string, schema LayoutSchema) (
 	}
 
 	// Check subdirectory minimum counts.
-	for dirName, rule := range schema.Dirs {
+	for _, dirName := range sortedDirNames(schema.Dirs) {
+		rule := schema.Dirs[dirName]
 		if rule.Min > 0 {
 			count := dirFileCounts[dirName]
 			status := Pass
@@ -497,10 +516,22 @@ func checkFrontmatter(absPath, displayPath string, requiredKeys []string) []Layo
 	defer f.Close()
 
 	scanner := bufio.NewScanner(f)
+	scanner.Buffer(make([]byte, 0, 64*1024), pitfallMaxFileBytes)
+	readError := func(err error) []LayoutResult {
+		return []LayoutResult{{
+			Path:    displayPath,
+			Status:  Fail,
+			Message: fmt.Sprintf("frontmatter: error reading file: %v", err),
+		}}
+	}
 
 	// First line must be "---" (after a UTF-8 BOM, which Windows editors
 	// often prepend).
-	if !scanner.Scan() || strings.TrimSpace(strings.TrimPrefix(scanner.Text(), string(utf8BOM))) != "---" {
+	first := scanner.Scan()
+	if err := scanner.Err(); err != nil {
+		return readError(err)
+	}
+	if !first || strings.TrimSpace(strings.TrimPrefix(scanner.Text(), string(utf8BOM))) != "---" {
 		return []LayoutResult{{
 			Path:    displayPath,
 			Status:  Fail,
@@ -513,15 +544,21 @@ func checkFrontmatter(absPath, displayPath string, requiredKeys []string) []Layo
 	closed := false
 	for scanner.Scan() {
 		line := scanner.Text()
-		trimmed := strings.TrimSpace(line)
-		if trimmed == "---" {
+		if strings.TrimSpace(line) == "---" {
 			closed = true
 			break
 		}
-		// Extract the key from "key: value" lines (top-level only).
-		if k, _, ok := yamlSplitKV(trimmed); ok {
-			foundKeys[k] = true
+		if line == "" || line[0] == ' ' || line[0] == '\t' {
+			continue // nested or blank: only top-level keys count
 		}
+		if k, _, ok := yamlSplitKV(strings.TrimSpace(yamlStripComment(line))); ok {
+			foundKeys[yamlUnquote(k)] = true // "applyTo": is the key applyTo
+		}
+	}
+	// Before the closing check: a read that stopped early is not an unclosed
+	// block, and must be reported with its cause.
+	if err := scanner.Err(); err != nil {
+		return readError(err)
 	}
 
 	if !closed {
@@ -529,14 +566,6 @@ func checkFrontmatter(absPath, displayPath string, requiredKeys []string) []Layo
 			Path:    displayPath,
 			Status:  Fail,
 			Message: "YAML frontmatter block not closed -- FIX: add closing '---' delimiter",
-		}}
-	}
-
-	if err := scanner.Err(); err != nil {
-		return []LayoutResult{{
-			Path:    displayPath,
-			Status:  Fail,
-			Message: fmt.Sprintf("frontmatter: error reading file: %v", err),
 		}}
 	}
 

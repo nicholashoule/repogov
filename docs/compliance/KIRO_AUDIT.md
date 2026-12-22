@@ -24,7 +24,7 @@ See [AMAZONQ_AUDIT.md](AMAZONQ_AUDIT.md) for Amazon Q Developer CLI history.
 
   **Inclusion modes:**
 
-  | Mode | Frontmatter | Behaviour |
+  | Mode | Frontmatter | Behavior |
   |------|------------|----------|
   | `always` (default) | `inclusion: always` (or omit) | Loaded in every interaction |
   | `fileMatch` | `inclusion: fileMatch` + `fileMatchPattern: "*.tsx"` | Loaded when a context file matches the pattern (string or array) |
@@ -54,7 +54,7 @@ See [AMAZONQ_AUDIT.md](AMAZONQ_AUDIT.md) for Amazon Q Developer CLI history.
   |----------|---------|
   | `product.md` | Product purpose, target users, business objectives |
   | `tech.md` | Frameworks, libraries, technical constraints |
-  | `structure.md` | File organisation, naming conventions, architectural decisions |
+  | `structure.md` | File organization, naming conventions, architectural decisions |
 
   Custom files may use any descriptive name (e.g. `api-standards.md`,
   `testing-patterns.md`).

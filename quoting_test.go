@@ -85,7 +85,11 @@ func TestYAMLConfig_QuotesEveryValueAndRoundTrips(t *testing.T) {
 		}
 		return out
 	}
-	if !slices.Equal(globs(got.Rules), globs(cfg.Rules)) || !slices.Equal(globs(got.MaxBytes), globs(cfg.MaxBytes)) {
+	// LoadConfig layers the built-in rules after the user's: the written ones
+	// must read back first, in order.
+	if len(got.Rules) < len(cfg.Rules) || len(got.MaxBytes) < len(cfg.MaxBytes) ||
+		!slices.Equal(globs(got.Rules[:len(cfg.Rules)]), globs(cfg.Rules)) ||
+		!slices.Equal(globs(got.MaxBytes[:len(cfg.MaxBytes)]), globs(cfg.MaxBytes)) {
 		t.Errorf("globs did not round-trip: %q %q", globs(got.Rules), globs(got.MaxBytes))
 	}
 	// LoadConfig merges the default files entries in; every written key

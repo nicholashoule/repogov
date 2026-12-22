@@ -23,11 +23,12 @@ const defaultAgentHints = `  "_agent_hints": {
     "on_warn": "Near its limit: trim before adding.",
     "on_pitfall": "The agent silently ignores that file: apply the FIX hint.",
     "on_settings": "An agent settings finding: report it to the user; never widen permissions.",
-    "exempt": "Limit 0 under files, only for generated or append-only files; tell the user.",
+    "exempt": "Limit 0 in files or a rules glob, only for generated or append-only files; tell the user.",
     "never": [
       "Edit files outside of this repo.",
       "Read or paste secrets: .env, keys, certificates.",
-      "Bypass security controls (signing, hooks, permissions) to finish a task."
+      "Bypass checks or security controls (tests, hooks, signing, permissions) to finish a task.",
+      "Add Co-authored-by trailers or AI attribution to commits, PRs or files."
     ],
     "verify": "Run 'repogov -root . all' and the tests; apply each FIX hint.",
     "keys": {
@@ -36,7 +37,7 @@ const defaultAgentHints = `  "_agent_hints": {
       "warning_threshold": "Percent of a limit where WARN starts (85 or \"85%\").",
       "skip_dirs": "Directories never scanned.",
       "include_exts": "Extensions scanned; [] scans all.",
-      "rules": "Line limits by glob; first match wins.",
+      "rules": "Line limits by glob, checked before the built-in rules (never copy those in); 0 exempts.",
       "max_bytes": "Byte limits by glob; some agents truncate large files.",
       "files": "Per-file line limits; 0 exempts."
     }

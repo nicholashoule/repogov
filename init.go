@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 )
 
@@ -151,7 +152,7 @@ func initLayoutAllWithOptions(root string, schemas []LayoutSchema, opts initOpti
 		}
 		allCreated = append(allCreated, created...)
 	}
-	paths, err := createDefaultConfigAll(root, opts.language)
+	paths, err := createDefaultConfig(root, root, opts.descriptive, opts.language)
 	if err != nil {
 		return allCreated, err
 	}
@@ -160,6 +161,18 @@ func initLayoutAllWithOptions(root string, schemas []LayoutSchema, opts initOpti
 		return allCreated, err
 	}
 	return allCreated, nil
+}
+
+// sortedDirNames returns the keys of dirs in sorted order, so init creates
+// directories and reports created paths in the same order on every run (Go
+// map iteration order is random).
+func sortedDirNames(dirs map[string]DirRule) []string {
+	names := make([]string, 0, len(dirs))
+	for n := range dirs {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	return names
 }
 
 // initLayoutSingle is the shared scaffolding implementation behind
@@ -203,6 +216,20 @@ func initLayoutSingle(root string, schema LayoutSchema, opts initOptions) ([]str
 
 	layoutDir := filepath.Join(root, filepath.FromSlash(schema.Root))
 
+	// Refuse before the first write if any directory init writes into is a
+	// symlink: a planted .claude -> ~/.claude would seed files outside the
+	// repository (O_EXCL only guards the final path component).
+	writeDirs := []string{layoutDir}
+	for _, dirName := range sortedDirNames(schema.Dirs) {
+		writeDirs = append(writeDirs, filepath.Join(layoutDir, filepath.FromSlash(dirName)))
+	}
+	for _, req := range schema.Required {
+		writeDirs = append(writeDirs, filepath.Dir(filepath.Join(layoutDir, filepath.FromSlash(req))))
+	}
+	if err := refuseSymlinkedDirs(root, writeDirs...); err != nil {
+		return nil, err
+	}
+
 	// Create the root layout directory.
 	if dirIsNew(layoutDir) {
 		if err := os.MkdirAll(layoutDir, 0o755); err != nil {
@@ -212,7 +239,8 @@ func initLayoutSingle(root string, schema LayoutSchema, opts initOptions) ([]str
 	}
 
 	// Create subdirectories defined in Dirs.
-	for dirName, rule := range schema.Dirs {
+	for _, dirName := range sortedDirNames(schema.Dirs) {
+		rule := schema.Dirs[dirName]
 		if rule.NoCreate {
 			continue
 		}
@@ -345,7 +373,7 @@ func initLayoutSingle(root string, schema LayoutSchema, opts initOptions) ([]str
 				configDir = root
 			}
 		}
-		paths, err := createDefaultConfig(root, configDir, schema, opts.descriptive, opts.language)
+		paths, err := createDefaultConfig(root, configDir, opts.descriptive, opts.language)
 		if err != nil {
 			return created, err
 		}
@@ -362,7 +390,8 @@ func initLayoutSingle(root string, schema LayoutSchema, opts initOptions) ([]str
 	// Existing .md and .mdc files are never overwritten.
 	if schema.Root == ".github" {
 		for _, seedDir := range []string{"instructions", "rules"} {
-			if _, ok := schema.Dirs[seedDir]; ok {
+			// NoCreate: the GitHub platform preset only recognizes these.
+			if rule, ok := schema.Dirs[seedDir]; ok && !rule.NoCreate {
 				paths, err := createDefaultInstructions(root, layoutDir, schema, opts, seedDir)
 				if err != nil {
 					return created, err

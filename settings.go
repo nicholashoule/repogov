@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 )
 
@@ -89,6 +90,16 @@ func CheckClaudeSettings(root string) []LayoutResult {
 				Status: Warn,
 				Message: "not a regular file (symlink or special file); content not read -- " +
 					"FIX: replace with a regular settings file; repogov refuses to follow symlinks from settings filenames",
+			})
+			continue
+		}
+		// Capped like every other agent file repogov parses: the rule audit
+		// compares rules pairwise, so an oversized allow list would stall CI.
+		if info.Size() > pitfallMaxFileBytes {
+			results = append(results, LayoutResult{
+				Path:    displayPath,
+				Status:  Warn,
+				Message: fmt.Sprintf("settings file is %d bytes, over %d; not read -- FIX: trim the permission lists", info.Size(), pitfallMaxFileBytes),
 			})
 			continue
 		}
@@ -220,34 +231,67 @@ func splitRule(rule string) (tool, inner string) {
 // equal the prefix or continue with a space or colon), so "Bash(go:*)" is
 // never claimed to cover "Bash(gofmt:*)".
 func redundantRuleResults(displayPath, label string, rules []string) []LayoutResult {
-	var results []LayoutResult
-	reported := make(map[string]bool)
-	for _, broad := range rules {
-		tool, inner := splitRule(broad)
-		if !strings.HasSuffix(inner, ":*") {
+	// Index the broad "Tool(prefix:*)" rules by tool and prefix, so each
+	// narrow rule looks up only its own prefixes (cut at each space or
+	// colon) instead of being compared with every rule: linear, not
+	// quadratic, in the length of the list.
+	type key struct{ tool, prefix string }
+	broadAt := make(map[key][]int)
+	for i, r := range rules {
+		tool, inner := splitRule(r)
+		if strings.HasSuffix(inner, ":*") {
+			k := key{tool, strings.TrimSuffix(inner, ":*")}
+			broadAt[k] = append(broadAt[k], i)
+		}
+	}
+	if len(broadAt) == 0 {
+		return nil
+	}
+	// A narrow rule is reported once, against the first broad rule (in list
+	// order) that covers it, and results are ordered by that broad rule and
+	// then the narrow rule's first position.
+	type hit struct{ broad, narrow int }
+	var hits []hit
+	seen := make(map[string]bool)
+	for j, narrow := range rules {
+		if seen[narrow] {
 			continue
 		}
-		prefix := strings.TrimSuffix(inner, ":*")
-		for _, narrow := range rules {
-			if narrow == broad || reported[narrow] {
-				continue
-			}
-			nTool, nInner := splitRule(narrow)
-			if nTool != tool {
-				continue
-			}
-			if nInner == prefix ||
-				strings.HasPrefix(nInner, prefix+" ") ||
-				strings.HasPrefix(nInner, prefix+":") {
-				reported[narrow] = true
-				results = append(results, LayoutResult{
-					Path:   displayPath,
-					Status: Warn,
-					Message: fmt.Sprintf("permissions.%s: rule %q appears redundant -- broader rule %q already covers it -- FIX: remove the narrower rule",
-						label, narrow, broad),
-				})
+		seen[narrow] = true
+		tool, inner := splitRule(narrow)
+		best := -1
+		consider := func(prefix string) {
+			for _, i := range broadAt[key{tool, prefix}] {
+				if rules[i] != narrow && (best < 0 || i < best) {
+					best = i
+					return // indices are ascending
+				}
 			}
 		}
+		consider(inner)
+		for c := 0; c < len(inner); c++ {
+			if inner[c] == ' ' || inner[c] == ':' {
+				consider(inner[:c])
+			}
+		}
+		if best >= 0 {
+			hits = append(hits, hit{best, j})
+		}
+	}
+	sort.Slice(hits, func(a, b int) bool {
+		if hits[a].broad != hits[b].broad {
+			return hits[a].broad < hits[b].broad
+		}
+		return hits[a].narrow < hits[b].narrow
+	})
+	results := make([]LayoutResult, 0, len(hits))
+	for _, h := range hits {
+		results = append(results, LayoutResult{
+			Path:   displayPath,
+			Status: Warn,
+			Message: fmt.Sprintf("permissions.%s: rule %q appears redundant -- broader rule %q already covers it -- FIX: remove the narrower rule",
+				label, rules[h.narrow], rules[h.broad]),
+		})
 	}
 	return results
 }

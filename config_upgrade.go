@@ -97,6 +97,39 @@ func UpgradeConfigWithLanguage(path, lang string) (bool, error) {
 	return true, nil
 }
 
+// ConfigHintsModified reports whether the config at path carries an
+// "_agent_hints" block that differs from the one this repogov version writes:
+// outdated, or edited (e.g. in a pull request). The block exists to steer AI
+// agents, so a change to it deserves review; [UpgradeConfigHints] restores
+// it. A config without the block reports false. Nothing is written; the file
+// is read with the same guards as [LoadConfig].
+func ConfigHintsModified(path string) (bool, error) {
+	data, err := readConfigFile(path)
+	if err != nil {
+		return false, err
+	}
+	var present bool
+	upgrade := upgradeHintsInJSON
+	if isYAML(path) {
+		upgrade = upgradeHintsInYAML
+		lines := strings.Split(string(bytes.TrimPrefix(data, utf8BOM)), "\n")
+		present = yamlTopLevelKeyLine(lines, agentHintsKey) >= 0
+	} else {
+		_, _, present, _, err = locateTopLevelKey(bytes.TrimPrefix(data, utf8BOM), agentHintsKey)
+		if err != nil {
+			return false, err
+		}
+	}
+	if !present {
+		return false, nil
+	}
+	updated, err := upgrade(data)
+	if err != nil {
+		return false, err
+	}
+	return !bytes.Equal(updated, data), nil
+}
+
 // maxConfigBytes bounds the config files repogov will rewrite; real configs
 // are a few KiB.
 const maxConfigBytes = 4 << 20
@@ -404,12 +437,12 @@ func locateTopLevelKey(data []byte, key string) (start, end int, found, otherKey
 		return
 	}
 	for dec.More() {
+		before := int(dec.InputOffset())
 		var tok json.Token
 		if tok, err = dec.Token(); err != nil {
 			return
 		}
 		name, _ := tok.(string)
-		keyEnd := int(dec.InputOffset())
 		var raw json.RawMessage
 		if err = dec.Decode(&raw); err != nil && err != io.EOF {
 			return
@@ -419,8 +452,10 @@ func locateTopLevelKey(data []byte, key string) (start, end int, found, otherKey
 			otherKeys = true
 			continue
 		}
-		quoted, _ := json.Marshal(key)
-		start = bytes.LastIndex(data[:keyEnd], quoted)
+		// Only whitespace and a comma separate the previous token from the
+		// key's opening quote. Searching for the key's text instead would miss
+		// one written with escapes ("\u005fagent_hints").
+		start = before + bytes.IndexByte(data[before:], '"')
 		end = int(dec.InputOffset())
 		found = true
 	}

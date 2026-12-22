@@ -121,6 +121,18 @@ func TestCheckClaudeSettings_MalformedJSONFails(t *testing.T) {
 	}
 }
 
+// The rule audit is pairwise, so an oversized settings file (a PR can add
+// one) is refused unread instead of stalling CI.
+func TestCheckClaudeSettings_OversizeNotRead(t *testing.T) {
+	root := writeTempDir(t, map[string]string{
+		".claude/settings.json": `{"permissions": {"allow": ["` + strings.Repeat("x", 1<<20) + `"]}}`,
+	})
+	results := repogov.CheckClaudeSettings(root)
+	if len(results) != 1 || results[0].Status != repogov.Warn || !strings.Contains(results[0].Message, "not read") {
+		t.Fatalf("expected one WARN refusing the oversized file, got %+v", results)
+	}
+}
+
 // TestInitNeverTouchesClaudeSettings pins the invariant that scaffolding
 // never creates or modifies .claude/settings.json or settings.local.json --
 // they are user and machine configuration owned by Claude Code. Both the

@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -199,8 +198,12 @@ func copilotNarrowSchema(ghDir string, schema LayoutSchema) LayoutSchema { //nol
 	targetDir := detectCopilotTargetDir(ghDir)
 	narrowed := make(map[string]DirRule, len(schema.Dirs))
 	for k, v := range schema.Dirs {
-		if (k == "instructions" || k == "rules") && k != targetDir {
-			continue
+		if k == "instructions" || k == "rules" {
+			// A NoCreate directory (the GitHub platform preset) counts only
+			// when it exists: init will not create it, so nothing may link to it.
+			if k != targetDir || (v.NoCreate && dirIsNew(filepath.Join(ghDir, k))) {
+				continue
+			}
 		}
 		narrowed[k] = v
 	}
@@ -290,7 +293,14 @@ func createDefaultInstructions(root, layoutDir string, schema LayoutSchema, opts
 	}
 
 	var created []string
-	for templateName, contentFn := range defaultInstructionFilesFor(schema.Root, subdir, opts.language) {
+	templates := defaultInstructionFilesFor(schema.Root, subdir, opts.language)
+	names := make([]string, 0, len(templates))
+	for name := range templates {
+		names = append(names, name)
+	}
+	sort.Strings(names) // map order is random; seed and report in a stable order
+	for _, templateName := range names {
+		contentFn := templates[templateName]
 		stem := templateStem(templateName)
 		if !shouldSeedFile(stem, opts.include, opts.exclude) {
 			continue
@@ -768,250 +778,100 @@ func agentsMdContent(schema LayoutSchema, lang string) string { //nolint:gocriti
 	return mustRenderTemplate("agents/AGENTS.md.tmpl", data)
 }
 
-// createDefaultConfigAll creates repogov-config.json at root with the full
-// default configuration covering all agent platforms. The file is not created
-// when any supported repogov config file already exists at root or in
-// .github/ (see [FindConfig]): a second config would shadow or be shadowed
-// by the first. lang, when a known tag, is written as the language key.
-func createDefaultConfigAll(root, lang string) ([]string, error) {
+// createDefaultConfig creates repogov-config.json in configDir. The file is
+// not created when any repogov config file already exists at the repo root or
+// in .github/ (JSON or YAML; see [FindConfig]), so init never adds a config
+// that shadows, or is shadowed by, the active one. The reported path is
+// relative to root. descriptive sets descriptive_names, matching the seeded
+// file names; lang, when a known tag, is written as the language key.
+//
+// The built-in limits are not written: [LoadConfig] layers them under the
+// config. A copy would outrank them, so a later change to a built-in limit
+// would never reach the repository, and an empty "rules": [] would opt every
+// agent out of them.
+func createDefaultConfig(root, configDir string, descriptive bool, lang string) ([]string, error) {
 	if FindConfig(root) != "" {
 		return nil, nil
 	}
-	filePath := filepath.Join(root, "repogov-config.json")
+	if err := refuseSymlinkedDirs(root, configDir); err != nil {
+		return nil, err
+	}
 	cfg := DefaultConfig()
+	cfg.DescriptiveNames = descriptive
 	cfg.Language = lang
-	data := defaultConfigJSON(cfg)
-	if err := writeNewFile(filePath, []byte(data), 0o644); err != nil {
-		return nil, err
-	}
-	return []string{"repogov-config.json"}, nil
-}
-
-// createDefaultConfig creates repogov-config.json in configDir with config
-// values filtered to the schema's root. The file is not created when any
-// repogov config file already exists at the repo root or in .github/ (JSON
-// or YAML; see [FindConfig]), so init never adds a config that shadows, or
-// is shadowed by, the active one. The reported relative path is derived
-// from configDir relative to root. descriptive mirrors opts.descriptive:
-// when true, descriptive_names is set in the generated config and only
-// *.instructions.md file entries are emitted. lang, when a known tag, is
-// written as the language key.
-func createDefaultConfig(root, configDir string, schema LayoutSchema, descriptive bool, lang string) ([]string, error) { //nolint:gocritic // hugeParam: mirrors public InitLayout signature
-	if FindConfig(root) != "" {
-		return nil, nil
-	}
-
+	cfg.Rules, cfg.MaxBytes, cfg.Files = nil, nil, nil
 	filePath := filepath.Join(configDir, "repogov-config.json")
-	baseCfg := DefaultConfig()
-	baseCfg.DescriptiveNames = descriptive
-	baseCfg.Language = lang
-	cfg := schemaConfig(baseCfg, schema)
-	data := defaultConfigJSON(cfg)
-	if err := writeNewFile(filePath, []byte(data), 0o644); err != nil {
+	if err := writeNewFile(filePath, []byte(defaultConfigJSON(cfg)), 0o644); err != nil {
 		return nil, err
 	}
-	rel, _ := filepath.Rel(root, filepath.Join(configDir, "repogov-config.json"))
+	rel, err := filepath.Rel(root, filePath)
+	if err != nil {
+		rel = filePath
+	}
 	return []string{filepath.ToSlash(rel)}, nil
-}
-
-// schemaConfig returns a copy of cfg with rules and files filtered to only
-// those whose glob or path begins with the given root prefix (e.g. ".github/").
-// Genuinely cross-agent root-level files (e.g. AGENTS.md) are always preserved.
-// Agent-specific root-level files (e.g. GEMINI.md) are only included when the
-// file appears in schema.Required, preventing cross-contamination between agents
-// that share Root=="." (e.g. Gemini owns GEMINI.md; Zed owns .rules).
-// The base scalars (Default, WarningThreshold, SkipDirs) are kept as-is.
-func schemaConfig(cfg Config, schema LayoutSchema) Config { //nolint:gocritic // hugeParam: intentional value semantics
-	root := schema.Root
-	prefix := root + "/"
-	out := Config{
-		Default:          cfg.Default,
-		DescriptiveNames: cfg.DescriptiveNames,
-		SkipFrontmatter:  cfg.SkipFrontmatter,
-		WarningThreshold: cfg.WarningThreshold,
-		IncludeExts:      cfg.IncludeExts,
-		SkipDirs:         cfg.SkipDirs,
-		Language:         cfg.Language,
-	}
-	for _, r := range cfg.Rules {
-		if strings.HasPrefix(r.Glob, prefix) {
-			out.Rules = append(out.Rules, r)
-		}
-	}
-	for _, r := range cfg.MaxBytes {
-		switch {
-		case strings.HasPrefix(r.Glob, prefix):
-			out.MaxBytes = append(out.MaxBytes, r)
-		case !strings.Contains(r.Glob, "/") && crossAgentRootFile(r.Glob):
-			out.MaxBytes = append(out.MaxBytes, r)
-		case root == "." && isInRequired(r.Glob, schema.Required):
-			out.MaxBytes = append(out.MaxBytes, r)
-		}
-	}
-	for k, v := range cfg.Files {
-		// When descriptive_names is off, skip the .instructions.md variants —
-		// those files are never created, so their limits have no effect.
-		if !cfg.DescriptiveNames && strings.HasSuffix(k, ".instructions.md") {
-			continue
-		}
-		// When descriptive_names is on, skip plain .md entries that have a
-		// corresponding .instructions.md counterpart — only the descriptive
-		// variant is seeded, so the plain entry's limit is irrelevant.
-		if cfg.DescriptiveNames && strings.HasSuffix(k, ".md") && !strings.HasSuffix(k, ".instructions.md") {
-			if _, exists := cfg.Files[strings.TrimSuffix(k, ".md")+".instructions.md"]; exists {
-				continue
-			}
-		}
-		include := false
-		switch {
-		case strings.HasPrefix(k, prefix):
-			// File is inside this schema's root directory.
-			// When the schema has been narrowed (e.g. Copilot selects
-			// instructions/ or rules/ — not both), skip file entries
-			// whose subdirectory is absent from schema.Dirs.
-			if sub := firstSegment(strings.TrimPrefix(k, prefix)); sub != "" {
-				if _, ok := schema.Dirs[sub]; !ok {
-					continue
-				}
-			}
-			include = true
-		case !strings.Contains(k, "/") && crossAgentRootFile(k):
-			// Root-level file that is genuinely cross-agent (e.g. AGENTS.md).
-			include = true
-		case root == "." && isInRequired(k, schema.Required):
-			// Root-level file explicitly owned by this schema (e.g. GEMINI.md for
-			// Gemini, .rules for Zed). Scoped to Required to prevent cross-
-			// contamination between agents that share Root==".".
-			include = true
-		}
-		if include {
-			if out.Files == nil {
-				out.Files = make(map[string]int)
-			}
-			out.Files[k] = v
-		}
-	}
-	return out
-}
-
-// isInRequired reports whether name appears in the schema's Required list.
-func isInRequired(name string, required []string) bool {
-	return slices.Contains(required, name)
-}
-
-// firstSegment returns the first path segment of rel (the text before the
-// first "/"). If rel contains no slash it returns "" — the path is a direct
-// child of the schema root, not inside a subdirectory.
-func firstSegment(rel string) string {
-	if before, _, found := strings.Cut(rel, "/"); found {
-		return before
-	}
-	return ""
-}
-
-// crossAgentRootFile reports whether a root-level filename (no path separator)
-// is a cross-agent standard that should appear in every agent's generated config.
-// AGENTS.md is read by Copilot, Cursor, Claude, Kiro, Cline, Roo Code, and others.
-// Agent-specific files like GEMINI.md are excluded here and only appear when their
-// owning schema is active.
-func crossAgentRootFile(name string) bool {
-	return name == "AGENTS.md"
 }
 
 // defaultConfigJSON returns a compact JSON representation of a Config
 // that matches the preferred on-disk style: skip_dirs on one line,
-// rules as compact single-line objects.
+// rules as compact single-line objects. Nil rules and max_bytes and an empty
+// files map are omitted (the built-ins apply); an explicit empty list is
+// written as [], which opts out of them.
 func defaultConfigJSON(cfg Config) string { //nolint:gocritic // hugeParam: intentional value semantics
-	var b strings.Builder
-	b.WriteString("{\n")
-	b.WriteString(agentHints())
+	var members []string
+	add := func(key, value string) { members = append(members, "  "+jsonString(key)+": "+value) }
+
 	if tag, ok := NormalizeLanguage(effectiveLanguage(cfg.Language)); ok {
-		fmt.Fprintf(&b, "  \"language\": %s,\n", jsonString(tag))
+		add("language", jsonString(tag))
 	}
-	fmt.Fprintf(&b, "  \"default\": %d,\n", cfg.Default)
-	if cfg.DescriptiveNames {
-		b.WriteString("  \"descriptive_names\": true,\n")
-	} else {
-		b.WriteString("  \"descriptive_names\": false,\n")
+	add("default", strconv.Itoa(cfg.Default))
+	add("descriptive_names", strconv.FormatBool(cfg.DescriptiveNames))
+	add("skip_frontmatter", strconv.FormatBool(cfg.SkipFrontmatter))
+	add("warning_threshold", fmt.Sprintf("\"%d%%\"", int(cfg.WarningThreshold)))
+	add("skip_dirs", jsonStringList(cfg.SkipDirs))
+	add("include_exts", jsonStringList(cfg.IncludeExts))
+	if cfg.Rules != nil {
+		add("rules", jsonRuleList(cfg.Rules))
 	}
-	if cfg.SkipFrontmatter {
-		b.WriteString("  \"skip_frontmatter\": true,\n")
-	} else {
-		b.WriteString("  \"skip_frontmatter\": false,\n")
+	if cfg.MaxBytes != nil {
+		add("max_bytes", jsonRuleList(cfg.MaxBytes))
 	}
-	fmt.Fprintf(&b, "  \"warning_threshold\": \"%d%%\",\n", int(cfg.WarningThreshold))
-
-	// skip_dirs as compact array.
-	b.WriteString("  \"skip_dirs\": [")
-	for i, d := range cfg.SkipDirs {
-		if i > 0 {
-			b.WriteString(", ")
+	if len(cfg.Files) > 0 {
+		paths := make([]string, 0, len(cfg.Files))
+		for p := range cfg.Files {
+			paths = append(paths, p)
 		}
-		b.WriteString(jsonString(d))
-	}
-	b.WriteString("],\n")
-
-	// include_exts as compact array.
-	b.WriteString("  \"include_exts\": [")
-	for i, e := range cfg.IncludeExts {
-		if i > 0 {
-			b.WriteString(", ")
+		sort.Strings(paths) // map order is random
+		entries := make([]string, len(paths))
+		for i, p := range paths {
+			entries[i] = fmt.Sprintf("    %s: %d", jsonString(p), cfg.Files[p])
 		}
-		b.WriteString(jsonString(e))
+		add("files", "{\n"+strings.Join(entries, ",\n")+"\n  }")
 	}
-	b.WriteString("],\n")
-
-	// rules as compact single-line objects.
-	b.WriteString("  \"rules\": [\n")
-	for i, r := range cfg.Rules {
-		writeRuleJSON(&b, r)
-		if i < len(cfg.Rules)-1 {
-			b.WriteString(",")
-		}
-		b.WriteString("\n")
-	}
-	b.WriteString("  ],\n")
-
-	// max_bytes as compact single-line objects (omitted when empty).
-	if len(cfg.MaxBytes) > 0 {
-		b.WriteString("  \"max_bytes\": [\n")
-		for i, r := range cfg.MaxBytes {
-			writeRuleJSON(&b, r)
-			if i < len(cfg.MaxBytes)-1 {
-				b.WriteString(",")
-			}
-			b.WriteString("\n")
-		}
-		b.WriteString("  ],\n")
-	}
-
-	// files map — sorted for deterministic output.
-	b.WriteString("  \"files\": {\n")
-	fileKeys := make([]string, 0, len(cfg.Files))
-	for k := range cfg.Files {
-		fileKeys = append(fileKeys, k)
-	}
-	sort.Strings(fileKeys)
-	for i, k := range fileKeys {
-		fmt.Fprintf(&b, "    %s: %d", jsonString(k), cfg.Files[k])
-		if i < len(fileKeys)-1 {
-			b.WriteString(",")
-		}
-		b.WriteString("\n")
-	}
-	b.WriteString("  }\n")
-	b.WriteString("}\n")
-	return b.String()
+	return "{\n" + agentHints() + strings.Join(members, ",\n") + "\n}\n"
 }
 
-// writeRuleJSON writes one rule as a compact single-line JSON object, its
-// glob encoded by jsonString.
-func writeRuleJSON(b *strings.Builder, r Rule) {
-	if r.Limit != nil {
-		fmt.Fprintf(b, "    {\"glob\": %s, \"limit\": %d}", jsonString(r.Glob), *r.Limit)
-		return
+// jsonStringList is list as a single-line JSON array.
+func jsonStringList(list []string) string {
+	quoted := make([]string, len(list))
+	for i, s := range list {
+		quoted[i] = jsonString(s)
 	}
-	fmt.Fprintf(b, "    {\"glob\": %s}", jsonString(r.Glob))
+	return "[" + strings.Join(quoted, ", ") + "]"
+}
+
+// jsonRuleList is rules as a JSON array with one compact object per line.
+func jsonRuleList(rules []Rule) string {
+	if len(rules) == 0 {
+		return "[]"
+	}
+	lines := make([]string, len(rules))
+	for i, r := range rules {
+		lines[i] = "    {\"glob\": " + jsonString(r.Glob) + "}"
+		if r.Limit != nil {
+			lines[i] = fmt.Sprintf("    {\"glob\": %s, \"limit\": %d}", jsonString(r.Glob), *r.Limit)
+		}
+	}
+	return "[\n" + strings.Join(lines, ",\n") + "\n  ]"
 }
 
 // jsonString is s as a JSON string literal, quotes and all. Every string
@@ -1110,7 +970,8 @@ func subdirReadmeContent(dirName string, rule DirRule) string { //nolint:gocriti
 // own README. Returns the list of created relative paths.
 func createSubdirReadmes(layoutDir string, schema LayoutSchema) ([]string, error) { //nolint:gocritic // hugeParam: mirrors public InitLayout signature
 	var created []string
-	for dirName, rule := range schema.Dirs {
+	for _, dirName := range sortedDirNames(schema.Dirs) {
+		rule := schema.Dirs[dirName]
 		if rule.NoCreate || dirName == "." {
 			continue
 		}

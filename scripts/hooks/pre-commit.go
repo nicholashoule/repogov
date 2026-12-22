@@ -23,56 +23,86 @@ func main() {
 	}
 }
 
-// checkFmt runs gofmt -s -l . to find unformatted files, then auto-fixes
-// only those files with gofmt -s -w and re-stages them with git add.
-// This mirrors what `make fmt` does, so the commit proceeds with clean formatting.
+// checkFmt checks the staged Go files only, mirroring the sh hook's
+// restage_changed: a file whose index matches the work tree is reformatted
+// with gofmt -s -w and re-staged; a partially staged file is never touched or
+// added, and its staged content (from the index) must already be formatted.
+// Untracked and unstaged files are never staged. Every name follows "--", so
+// a file named like a flag ("-r=...", "-cpuprofile=x") is never an option.
 func checkFmt() bool {
-	// 1. List files that need formatting.
-	out, err := exec.Command("gofmt", "-s", "-l", ".").Output()
+	out, err := exec.Command("git", "diff", "--cached", "--name-only", "-z", "--diff-filter=ACMR", "--", "*.go").Output()
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "[FAIL] gofmt: %v\n", err)
+		fmt.Fprintf(os.Stderr, "[FAIL] gofmt: listing staged files: %v\n", err)
 		return false
 	}
-	files := strings.TrimSpace(string(out))
-	if files == "" {
-		fmt.Fprintln(os.Stderr, "[PASS] gofmt")
-		return true
-	}
-
-	// 2. Collect the specific files that need formatting.
-	var unformatted []string
-	for f := range strings.SplitSeq(files, "\n") {
-		f = strings.TrimSpace(f)
-		if f != "" {
-			unformatted = append(unformatted, f)
+	var clean, partial []string
+	for _, f := range strings.Split(string(out), "\x00") {
+		if f == "" {
+			continue
+		}
+		// git diff --quiet exits 0 when the index matches the work tree; any
+		// other result counts as partially staged, so the file is never added.
+		if exec.Command("git", "--literal-pathspecs", "diff", "--quiet", "--", f).Run() == nil {
+			clean = append(clean, f)
+		} else {
+			partial = append(partial, f)
 		}
 	}
 
-	// 3. Auto-fix formatting only on the files that need it.
-	args := append([]string{"-s", "-w"}, unformatted...)
-	fix := exec.Command("gofmt", args...)
+	ok := true
+	for _, f := range partial {
+		blob, err := exec.Command("git", "cat-file", "blob", ":"+f).Output()
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "[FAIL] gofmt: reading staged %s: %v\n", f, err)
+			ok = false
+			continue
+		}
+		chk := exec.Command("gofmt", "-s", "-l")
+		chk.Stdin = strings.NewReader(string(blob))
+		if res, err := chk.Output(); err != nil || len(strings.TrimSpace(string(res))) > 0 {
+			fmt.Fprintf(os.Stderr, "[FAIL] gofmt: staged %s is not formatted; it is partially staged, so run gofmt -s -w on it and stage it by hand\n", f)
+			ok = false
+		}
+	}
+
+	var unformatted []string
+	if len(clean) > 0 {
+		out, err := exec.Command("gofmt", append([]string{"-s", "-l", "--"}, clean...)...).Output()
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "[FAIL] gofmt: %v\n", err)
+			return false
+		}
+		for _, f := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+			if f = strings.TrimSpace(f); f != "" {
+				unformatted = append(unformatted, f)
+			}
+		}
+	}
+	if len(unformatted) == 0 {
+		if ok {
+			fmt.Fprintln(os.Stderr, "[PASS] gofmt")
+		}
+		return ok
+	}
+
+	fix := exec.Command("gofmt", append([]string{"-s", "-w", "--"}, unformatted...)...)
 	fix.Stderr = os.Stderr
 	if err := fix.Run(); err != nil {
 		fmt.Fprintf(os.Stderr, "[FAIL] gofmt -w: %v\n", err)
 		return false
 	}
-
-	// 4. Re-stage the files that were reformatted. --literal-pathspecs and
-	// "--" make each name match only itself: a name holding pathspec magic
-	// (":(glob)**") or a wildcard, or starting with "-", must never stage
-	// other files or be read as an option.
-	for _, f := range unformatted {
-		add := exec.Command("git", "--literal-pathspecs", "add", "--", f)
-		if err := add.Run(); err != nil {
-			fmt.Fprintf(os.Stderr, "WARNING: could not re-stage %s: %v\n", f, err)
-		}
-	}
-
+	// --literal-pathspecs and "--" make each name match only itself: a name
+	// holding pathspec magic (":(glob)**") or a wildcard, or starting with
+	// "-", must never stage other files or be read as an option.
 	fmt.Fprintln(os.Stderr, "[AUTO] gofmt: reformatted and re-staged the following files:")
 	for _, f := range unformatted {
+		if err := exec.Command("git", "--literal-pathspecs", "add", "--", f).Run(); err != nil {
+			fmt.Fprintf(os.Stderr, "WARNING: could not re-stage %s: %v\n", f, err)
+			continue
+		}
 		fmt.Fprintf(os.Stderr, "  %s\n", f)
 	}
-	return true
+	return ok
 }
 
 // checkVet runs go vet ./... and reports any issues.

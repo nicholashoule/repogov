@@ -111,14 +111,11 @@ func checkFileAt(fsPath, relPath string, cfg Config) (Result, error) { //nolint:
 	// Certificate and key material is skipped before the file is opened:
 	// its content must never be read, counted, or parsed.
 	if isSensitivePath(fsPath) {
-		return Result{Path: relPath, Limit: 0, Status: Skip}, nil
+		return Result{Path: relPath, Status: Skip, Action: "certificate or key material; never opened"}, nil
 	}
 
 	limit := ResolveLimit(relPath, cfg)
 	byteLimit := ResolveByteLimit(relPath, cfg)
-	if limit == 0 && byteLimit == 0 {
-		return Result{Path: relPath, Limit: 0, Status: Skip}, nil
-	}
 	// Only 0 exempts. A negative limit is invalid config and never passes:
 	// skipping the count for it would turn a typo into a silent exemption.
 	if limit < 0 || byteLimit < 0 {
@@ -131,6 +128,19 @@ func checkFileAt(fsPath, relPath string, cfg Config) (Result, error) { //nolint:
 		}, nil
 	}
 
+	res, err := measureFile(fsPath, relPath, cfg, limit, byteLimit)
+	if err != nil && limit == 0 && byteLimit == 0 {
+		// Fully exempt: limit 0 is the documented way to silence a file that
+		// cannot be read, so a read error stays a SKIP, with the reason.
+		return Result{Path: relPath, Status: Skip, Action: exemptAction(relPath, cfg, 0) + fmt.Sprintf("; not counted: %v", err)}, nil
+	}
+	return res, err
+}
+
+// measureFile counts and classifies a regular file for [checkFileAt] once
+// its limits are known to be non-negative. An exempt file (limit 0) is
+// counted too, so its SKIP shows its size and why it is exempt.
+func measureFile(fsPath, relPath string, cfg Config, limit, byteLimit int) (Result, error) { //nolint:gocritic // hugeParam: intentional value semantics
 	// Only regular files are opened. A symlink could point at a secret
 	// outside the repo (its content would be read to count lines) and a FIFO
 	// or device would block the walk indefinitely.
@@ -184,25 +194,25 @@ func checkFileAt(fsPath, relPath string, cfg Config) (Result, error) { //nolint:
 				}, nil
 			}
 		}
-		return Result{Path: relPath, Limit: limit, Status: Skip}, nil
+		return Result{Path: relPath, Limit: limit, Status: Skip, Action: "binary file; not counted"}, nil
 	}
 
 	status := Pass
 	action := ""
-	count, pct := 0, 0
+	pct := 0
+	var count int
+	if unit > 0 {
+		count, err = countWideLinesFrom(f, sniff[:n], unit, bigEndian)
+	} else {
+		count, err = countLinesFrom(f, sniff[:n])
+	}
+	if err != nil {
+		return Result{}, err
+	}
 
 	// Line limit. A limit of 0 exempts the file from the line check only; a
 	// byte limit (below) may still apply.
 	if limit > 0 {
-		var err error
-		if unit > 0 {
-			count, err = countWideLinesFrom(f, sniff[:n], unit, bigEndian)
-		} else {
-			count, err = countLinesFrom(f, sniff[:n])
-		}
-		if err != nil {
-			return Result{}, err
-		}
 		pct = 100 * count / limit
 		switch {
 		case count > limit:
@@ -236,8 +246,11 @@ func checkFileAt(fsPath, relPath string, cfg Config) (Result, error) { //nolint:
 	}
 
 	if limit == 0 && status == Pass {
-		// Line-exempt and within its byte limit: nothing to report.
-		return Result{Path: relPath, Status: Skip}, nil
+		// Line-exempt and within its byte limit: SKIP, with its size and why.
+		return Result{
+			Path: relPath, Lines: count, Bytes: size, ByteLimit: byteLimit,
+			Status: Skip, Action: exemptAction(relPath, cfg, count),
+		}, nil
 	}
 
 	return Result{
@@ -257,18 +270,7 @@ func checkFileAt(fsPath, relPath string, cfg Config) (Result, error) { //nolint:
 func negativeLimitAction(path string, cfg Config, limit, byteLimit int) string { //nolint:gocritic // hugeParam: intentional value semantics
 	var parts []string
 	if limit < 0 {
-		src := "default"
-		if _, ok := cfg.Files[path]; ok {
-			src = fmt.Sprintf("files[%q]", path)
-		} else {
-			for i, r := range cfg.Rules {
-				if ruleGlobMatches(r.Glob, path) {
-					src = fmt.Sprintf("rules[%d] (glob %q)", i, r.Glob)
-					break
-				}
-			}
-		}
-		parts = append(parts, fmt.Sprintf("invalid line limit %d from %s", limit, src))
+		parts = append(parts, fmt.Sprintf("invalid line limit %d from %s", limit, lineLimitSource(path, cfg)))
 	}
 	if byteLimit < 0 {
 		src := "max_bytes"
@@ -281,6 +283,38 @@ func negativeLimitAction(path string, cfg Config, limit, byteLimit int) string {
 		parts = append(parts, fmt.Sprintf("invalid byte limit %d from %s", byteLimit, src))
 	}
 	return strings.Join(parts, "; ") + " in repogov-config.json: limits must be >= 0 (0 exempts the file); fix the entry ('repogov validate' lists every invalid entry)"
+}
+
+// lineLimitSource names the config entry [ResolveLimit] takes path's line
+// limit from: files["p"], rules[i] (glob "g"), or default.
+func lineLimitSource(path string, cfg Config) string { //nolint:gocritic // hugeParam: intentional value semantics
+	if _, ok := cfg.Files[path]; ok {
+		return fmt.Sprintf("files[%q]", path)
+	}
+	for i, r := range cfg.Rules {
+		if ruleGlobMatches(r.Glob, path) {
+			if r.Limit == nil {
+				break // falls through to the default, as in ResolveLimit
+			}
+			return fmt.Sprintf("rules[%d] (glob %q)", i, r.Glob)
+		}
+	}
+	return "default"
+}
+
+// exemptAction is the SKIP reason for a line-exempt file: the entry that
+// exempts it, and a note when its lines exceed the default limit, so an
+// exempt file that keeps growing stays visible.
+func exemptAction(path string, cfg Config, lines int) string { //nolint:gocritic // hugeParam: intentional value semantics
+	msg := "exempt (limit 0) by " + lineLimitSource(path, cfg)
+	def := cfg.Default
+	if def <= 0 {
+		def = defaultLimit
+	}
+	if lines > def {
+		msg += fmt.Sprintf("; over the %d-line default", def)
+	}
+	return msg
 }
 
 // checkByteLimit classifies a file size against a positive byte limit and
@@ -373,7 +407,8 @@ func countWideLinesFrom(r io.Reader, prefix []byte, unit int, bigEndian bool) (i
 // CheckDir walks a directory tree rooted at root, checks every file
 // matching the given extensions (e.g., []string{".md"}), and returns
 // results. An empty or nil extensions slice checks all files.
-// Directories listed in cfg.SkipDirs are not entered.
+// Directories listed in cfg.SkipDirs are not entered; root itself is always
+// scanned, whatever its name, and may be a symlink to a directory.
 func CheckDir(root string, exts []string, cfg Config) ([]Result, error) { //nolint:gocritic // hugeParam: stable public API
 	return CheckDirContext(context.Background(), root, exts, cfg)
 }
@@ -401,7 +436,8 @@ func CheckDirContext(ctx context.Context, root string, exts []string, cfg Config
 
 	var results []Result
 
-	err := filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
+	walk := walkRoot(root)
+	err := filepath.WalkDir(walk, func(path string, d os.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
@@ -414,7 +450,10 @@ func CheckDirContext(ctx context.Context, root string, exts []string, cfg Config
 		}
 
 		if d.IsDir() {
-			if skipSet[d.Name()] {
+			// SkipDirs names directories inside the repository. Matching the
+			// root too would scan nothing, and pass, in a checkout that happens
+			// to be called "workflows" or "vendor".
+			if path != walk && skipSet[d.Name()] {
 				return filepath.SkipDir
 			}
 			return nil
@@ -451,6 +490,21 @@ func CheckDirContext(ctx context.Context, root string, exts []string, cfg Config
 	})
 
 	return results, err
+}
+
+// walkRoot returns root in a form [filepath.WalkDir] descends into. WalkDir
+// does not follow a root that is itself a symlink (or a Windows junction): it
+// would visit nothing and the check would pass vacuously. A trailing separator
+// makes the operating system resolve the link; links below root are still
+// never followed.
+func walkRoot(root string) string {
+	if info, err := os.Lstat(root); err != nil || info.IsDir() {
+		return root
+	}
+	if info, err := os.Stat(root); err == nil && info.IsDir() {
+		return root + string(filepath.Separator)
+	}
+	return root
 }
 
 // clampInt converts a file size to int without overflow on 32-bit platforms.

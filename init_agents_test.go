@@ -171,14 +171,21 @@ func TestInitLayout_AgentsMdCreatedForAllPlatforms(t *testing.T) {
 	}
 }
 
-func TestInitLayout_SeededConfigIncludesAgentsMd(t *testing.T) {
+// AGENTS.md keeps its built-in limit under a freshly seeded config.
+func TestInitLayout_SeededConfigLimitsAgentsMd(t *testing.T) {
 	root := t.TempDir()
 	_, err := repogov.InitLayout(root, repogov.DefaultCopilotLayout())
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	assertFileContains(t, filepath.Join(root, ".github", "repogov-config.json"), "AGENTS.md")
+	cfg, err := repogov.LoadConfig(filepath.Join(root, ".github", "repogov-config.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := repogov.ResolveLimit("AGENTS.md", cfg); got != 200 {
+		t.Errorf("AGENTS.md limit = %d, want 200", got)
+	}
 }
 
 // TestInitLayoutAll_ConfigAtRoot verifies that InitLayoutAll places
@@ -199,16 +206,16 @@ func TestInitLayoutAll_ConfigAtRoot(t *testing.T) {
 
 	// Config must be at root.
 	rootCfg := filepath.Join(root, "repogov-config.json")
-	data, err := os.ReadFile(rootCfg)
+	assertExists(t, rootCfg)
+	cfg, err := repogov.LoadConfig(rootCfg)
 	if err != nil {
-		t.Fatalf("repogov-config.json not found at root: %v", err)
+		t.Fatal(err)
 	}
-	content := string(data)
 
-	// Root config must cover all platforms.
-	for _, prefix := range []string{".github/", ".cursor/", ".windsurf/", ".claude/"} {
-		if !strings.Contains(content, prefix) {
-			t.Errorf("root config missing rules for %s", prefix)
+	// The limits in effect must cover all platforms.
+	for _, p := range []string{".github/rules/a.md", ".cursor/rules/a.mdc", ".windsurf/rules/a.md", ".claude/rules/a.md"} {
+		if got := repogov.ResolveLimit(p, cfg); got != 300 {
+			t.Errorf("ResolveLimit(%s) = %d, want 300", p, got)
 		}
 	}
 

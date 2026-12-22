@@ -74,7 +74,8 @@ counted in the decoded text. There is no maximum line length; minified or genera
 files with very long lines are counted normally. A file that cannot be read is a FAIL,
 never silently dropped.
 
-**Output columns:** `[STATUS]  path -- N/limit lines (pct% of limit)`
+**Output line:** `[STATUS] path (lines / limit, pct%) -- action`; a SKIP shows
+`[SKIP] path (N lines) -- reason`.
 
 ### `layout`
 
@@ -116,8 +117,8 @@ credential files (`.claude/.credentials.json`) are detected by filename only
 > repository (e.g., a Copilot-only repo will not fail for missing `.cursor/`).
 > File-only schemas (Gemini) are similarly skipped when their required files are
 > absent. Repository platform presets (`gitlab`, `root`) are separate from agents —
-> use `-platform gitlab` or `-platform root` explicitly.
-
+> use `-platform gitlab` or `-platform root` explicitly. `-platform all` skips absent
+> platforms the same way; one named without `all` must exist.
 
 **Agent pitfalls.** With `-agent all` (the default), `cursor`, or `gemini`, `layout`
 also prints an "agent pitfalls" section (JSON key `pitfalls`) for configuration an agent
@@ -169,7 +170,8 @@ Creates:
 - `repogov-config.json`, only when no config exists yet at the repository root or in
   `.github/` (so init never adds a second, shadowed config) — for Copilot, placed in
   `.github/`; for all other agents, placed at `.github/` if that directory exists,
-  otherwise at the repository root. Its `language` key (right after `_agent_hints`) is
+  otherwise at the repository root. It holds no copy of the built-in limits, which apply
+  underneath it; add `rules`, `files` or `max_bytes` for your own. Its `language` key (right after `_agent_hints`) is
   `en-US` unless `-language` gives another tag.
 
 Existing files are **never overwritten**, with one exception: in an existing root
@@ -236,16 +238,12 @@ if no config is found or the file cannot be parsed.
 
 ### `all`
 
-Run both `limits` and `layout` checks in sequence.
+Run `layout`, then `limits`; the default subcommand when none is given. Exits
+non-zero if either check fails.
 
 ```sh
-repogov -root .
 repogov -root . -agent copilot
-repogov -root . -agent all
 ```
-
-This is the default subcommand when none is specified. Exits non-zero if either
-check fails.
 
 ### `version`
 
@@ -272,63 +270,60 @@ When `-config` is not provided, `repogov` searches in this order:
 3. `<root>/.github/repogov-config.json`
 4. `<root>/.github/repogov-config.yaml` / `.yml`
 
-If no file is found, built-in defaults are used (500-line default limit, 85% warning
-threshold). An explicit `-config` path must exist: a missing one exits `2` with the
-path in the message.
+If no file is found, built-in defaults are used (see the README's
+[Configuration](../README.md#configuration) table). An explicit `-config` path must
+exist: a missing one exits `2` with the path in the message.
 
 ## JSON Output
 
-Pass `-json` to receive machine-readable output. The schema for each subcommand:
+Pass `-json` to receive machine-readable output. Key names are part of the output
+contract: `limits` and `layout` results use the Go field names (`Path`, `Status`,
+...), the `validate` and `init` envelopes use lowercase keys.
 
-**`limits -json`** — array of `Result` objects:
+**`limits -json`**: an array of `Result` objects. `Bytes` and `ByteLimit` appear
+only when a byte limit (`max_bytes`) applies; `Action` is the remediation hint, or
+the reason for a SKIP.
 
 ```json
 [
-  {
-    "path": "README.md",
-    "lines": 42,
-    "limit": 300,
-    "status": "PASS"
-  }
+  {"Path": "AGENTS.md", "Lines": 42, "Limit": 200, "Pct": 21, "Bytes": 1830, "ByteLimit": 24000, "Status": "PASS", "Action": ""}
 ]
 ```
 
-**`layout -json`** — map of platform name to array of `LayoutResult` objects:
+**`layout -json`**: an object keyed by agent or platform name, plus `pitfalls`
+and `agents_md` when those checks report something. Each value is an array of
+`LayoutResult` objects:
 
 ```json
 {
   "copilot": [
-    {
-      "path": ".github/copilot-instructions.md",
-      "status": "PASS",
-      "message": ""
-    }
+    {"Path": ".github/copilot-instructions.md", "Status": "PASS", "Message": "required file present"}
+  ],
+  "agents_md": [
+    {"Path": "AGENTS.md", "Status": "PASS", "Message": "states the prose language (en-US)"}
   ]
 }
 ```
 
-**`validate -json`**:
+**`all -json`** (also the default with no subcommand): the `layout` object
+followed by the `limits` array, as two JSON documents one after the other. Read
+them with a streaming decoder (Go `json.Decoder`, `jq -s`), or run `layout -json`
+and `limits -json` separately for one document each.
+
+**`validate -json`**: `valid` is `false` only when there is an error; warnings are
+listed but do not make the config invalid. `violations` is `[]` when there are none.
 
 ```json
-{
-  "path": ".github/repogov-config.json",
-  "valid": true,
-  "violations": []
-}
+{"path": ".github/repogov-config.json", "valid": true,
+ "violations": [{"Field": "language", "Message": "...", "Severity": "warning"}]}
 ```
 
-**`init -json`**:
+**`init -json`**: one object for a single agent or platform; with several (a
+comma-separated list or `all`), an array holding one object whose `platform` joins
+the names with `+`. `notice` appears only when `AGENTS.md` was not refreshed.
 
 ```json
-[
-  {
-    "platform": "copilot",
-    "created": [
-      ".github/instructions/",
-      ".github/instructions/general.instructions.md"
-    ]
-  }
-]
+{"platform": "copilot", "created": [".github", ".github/rules", ".github/copilot-instructions.md"]}
 ```
 
 ## Examples
@@ -368,23 +363,24 @@ The config file supports these keys (JSON and YAML). Parsing is strict: an unkno
 key, tab indentation, or inline YAML flow syntax (other than an empty `[]`, or `{}`
 for `files`) is an error naming the key or line. Top-level keys starting with `_`
 (e.g. `_agent_hints`) are metadata and are ignored, as is a top-level `$schema` key
-in JSON. YAML keys may be quoted (`"default": 300`).
+in JSON. YAML keys may be quoted (`"default": 300`). Default values are listed once, in
+the README's [Configuration](../README.md#configuration) table.
 
-| Key | Type | Default | Description |
-|-----|------|---------|-------------|
-| `language` | string | `en-US` | Prose language (BCP 47 tag) stated in scaffolded agent files. A missing or empty value means `en-US`; set another tag to change it. Unknown tags are a `validate` warning. See [Prose Language](#prose-language). |
-| `max_bytes` | object[] | `AGENTS.md`, `GEMINI.md`, `.agents/rules/*.md` at 24000 | Glob-based byte limits (`glob`, `limit`), first match wins; checked in addition to line limits. `[]` disables. |
-| `default` | int | `500` | Global fallback line limit when no per-file or glob rule matches. |
-| `warning_threshold` | int or string | `85` / `"85%"` | Percentage of the limit at which PASS becomes WARN. Accepts bare int or percent string. |
-| `include_exts` | string[] | `[".md", ".mdc"]` | File extensions to scan. Empty array scans all types. |
-| `skip_dirs` | string[] | `[".git", "vendor", "workflows"]` | Directory names to skip during walks. |
-| `rules` | object[] | _(agent-based defaults)_ | Glob-based limit rules (`glob`, `limit`). First match wins. |
-| `files` | map[string]int | _(agent-based defaults)_ | Per-file limit overrides. Key is repo-relative path (forward slashes). Limit `0` exempts. |
-| `init_always_create` | bool | `false` | Seed default template files into existing non-empty directories. CLI `-seed` sets this at runtime. |
-| `descriptive_names` | bool | `false` | Use `*.instructions.md` naming convention for seeded files. CLI `-descriptive` overrides this. |
-| `init_include_files` | string[] | `[]` | Allowlist of template stems to seed during init (e.g. `["general", "testing"]`). When non-empty, only listed stems are created. Takes precedence over `init_exclude_files`. |
-| `init_exclude_files` | string[] | `[]` | Blocklist of template stems to skip during init (e.g. `["backend", "frontend"]`). Ignored when `init_include_files` is non-empty. |
-| `skip_frontmatter` | bool | `false` | Disable YAML frontmatter validation during layout checks. When false, files in directories with `DirRule.Frontmatter` set are checked for required keys (e.g. `applyTo`). |
+| Key | Type | Description |
+|-----|------|-------------|
+| `language` | string | Prose language (BCP 47 tag) stated in scaffolded agent files. A missing or empty value means `en-US`; set another tag to change it. Unknown tags are a `validate` warning. See [Prose Language](#prose-language). |
+| `max_bytes` | object[] | Glob-based byte limits (`glob`, `limit`), first match wins; checked in addition to line limits. Yours are checked before the built-in ones; `[]` disables byte limits. |
+| `default` | int | Global fallback line limit when no per-file or glob rule matches. |
+| `warning_threshold` | int or string | Percentage of the limit at which PASS becomes WARN. Accepts bare int or percent string. |
+| `include_exts` | string[] | File extensions to scan. Empty array scans all types. |
+| `skip_dirs` | string[] | Directory names to skip during walks, below the root (the root itself is always scanned). |
+| `rules` | object[] | Glob-based limit rules (`glob`, `limit`). First match wins; yours are checked before the built-in rules, and `[]` opts out of those. See [Limit Resolution Order](../README.md#limit-resolution-order). |
+| `files` | map[string]int | Per-file limit overrides. Key is repo-relative path (forward slashes). Limit `0` exempts. |
+| `init_always_create` | bool | Seed default template files into existing non-empty directories. CLI `-seed` sets this at runtime. |
+| `descriptive_names` | bool | Use `*.instructions.md` naming convention for seeded files. CLI `-descriptive` overrides this. |
+| `init_include_files` | string[] | Allowlist of template stems to seed during init (e.g. `["general", "testing"]`). When non-empty, only listed stems are created. Takes precedence over `init_exclude_files`. |
+| `init_exclude_files` | string[] | Blocklist of template stems to skip during init (e.g. `["backend", "frontend"]`). Ignored when `init_include_files` is non-empty. |
+| `skip_frontmatter` | bool | Disable YAML frontmatter validation during layout checks. When false, files in directories with `DirRule.Frontmatter` set are checked for required keys (e.g. `applyTo`). |
 
 ### Frontmatter Validation
 
@@ -395,7 +391,7 @@ requirement is validated for:
 
 1. A YAML frontmatter opening delimiter (`---`) on the first line
 2. A closing delimiter (`---`)
-3. All required keys present (e.g. `applyTo`)
+3. All required keys present at the top level (e.g. `applyTo`), quoted or not
 
 Set `skip_frontmatter: true` in the config to disable this validation globally. A
 UTF-8 byte order mark before the opening delimiter is accepted. A rule file that is a

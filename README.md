@@ -89,8 +89,8 @@ repogov -root . limits
 # Include additional file types
 repogov -root . -exts .md,.mdc,.yaml limits
 
-# Check Copilot layout
-repogov -root . layout
+# Check Copilot layout (without -agent, layout checks every agent)
+repogov -root . -agent copilot layout
 
 # Scaffold platform directory structure (flags may precede or follow the subcommand)
 repogov -root . -agent copilot init
@@ -111,7 +111,7 @@ Create `.github/repogov-config.json` (or `repogov-config.json` at the repo root)
   "language": "en-US",
   "default": 500,
   "warning_threshold": "85%",
-  "skip_dirs": [".git", "vendor", "workflows"],
+  "skip_dirs": [".git", "node_modules", "vendor", "workflows"],
   "include_exts": [".md", ".mdc"],
   "descriptive_names": false,
   "skip_frontmatter": false,
@@ -142,10 +142,10 @@ generated `_agent_hints` block) are metadata and are ignored, as is a top-level
 | `language` | `en-US` | Prose language as a BCP 47 tag (missing or empty means `en-US`); see [Prose Language](#prose-language) |
 | `default` | `500` | Fallback line limit |
 | `warning_threshold` | `85` | Percent of a limit at which WARN begins (`85` or `"85%"`) |
-| `skip_dirs` | `.git`, `vendor`, `workflows` | Directory names never entered |
+| `skip_dirs` | `.git`, `node_modules`, `vendor`, `workflows` | Directory names never entered below the root |
 | `include_exts` | `.md`, `.mdc` | Extensions scanned; `[]` scans everything |
-| `rules` | agent rule globs | Glob line limits, first match wins |
-| `max_bytes` | `AGENTS.md`, `GEMINI.md`, `.agents/rules/*.md` | Glob byte limits |
+| `rules` | agent rule globs | Glob line limits, first match wins; checked before the built-in rules (`[]` opts out of them) |
+| `max_bytes` | `AGENTS.md`, `GEMINI.md`, `.agents/rules/*.md` | Glob byte limits; checked before the built-in ones (`[]` disables) |
 | `files` | agent instruction files | Exact-path line limits; `0` exempts |
 | `descriptive_names`, `skip_frontmatter`, `init_always_create`, `init_include_files`, `init_exclude_files` | off / empty | Init and layout options; see [docs/cli.md](docs/cli.md#configuration-keys) |
 
@@ -223,18 +223,30 @@ files with missing or invalid frontmatter or nested below the flat rules directo
 
 ### Limit Resolution Order
 
-1. Per-file override (`files` map, exact match)
-2. First matching glob rule (`rules` array, in order)
-3. `default` value (falls back to the built-in 500 if zero)
-4. A limit of 0 exempts the file (status = SKIP)
+The built-in limits are a layer under yours, never a replacement. For each file the
+first match wins:
+
+1. Your `files` entry (exact path)
+2. Your first matching `rules` glob
+3. A built-in `files` entry
+4. The first matching built-in rule
+5. `default` (falls back to the built-in default if zero; see [Configuration](#configuration))
+
+So a rule you write outranks every built-in limit, and an agent's built-in rules still
+govern its own directory when your `rules` cover only another agent; adding an agent
+never requires editing the config. `init` therefore writes no copy of them: add `rules`,
+`files` or `max_bytes` only for limits of your own. `"rules": []` opts out of the built-in rules
+(`"max_bytes": []` likewise for byte limits). A limit of 0 exempts the file (status =
+SKIP); its lines are still counted and the reason is shown.
 
 ## Public API
 
 | Symbol | File | Purpose |
 |--------|------|---------|
-| `DefaultConfig()` | repogov.go | Sensible defaults (500 lines, 85% warn) |
+| `DefaultConfig()` | repogov.go | Built-in defaults (values in [Configuration](#configuration)) |
 | `DetectPlatforms(root)` | detect.go | Detect repository platforms from markers (.github/, .gitlab/, bitbucket-pipelines.*) |
 | `ResolveLimit(path, cfg)` | repogov.go | Resolve effective limit for a path |
+| `RuleLimit(n)` | repogov.go | Pointer helper for `Rule.Limit` literals (`RuleLimit(0)` exempts) |
 | `CountLines(path)` | check.go | Count lines in a file |
 | `CheckFile(path, cfg)` | check.go | Check a single file |
 | `CheckDir(root, exts, cfg)` | check.go | Walk and check a directory tree |
@@ -246,6 +258,7 @@ files with missing or invalid frontmatter or nested below the flat rules directo
 | `ValidateConfig(cfg)` | config.go | Validate config and return violations |
 | `UpgradeConfigHints(path)` | config_upgrade.go | Add or refresh the `_agent_hints` block in a JSON/YAML config (textual edit) |
 | `UpgradeConfigWithLanguage(path, tag)` | config_upgrade.go | Like `UpgradeConfigHints`, and set the `language` key |
+| `ConfigHintsModified(path)` | config_upgrade.go | Whether the config's `_agent_hints` block differs from the current one (outdated or edited) |
 | `KnownLanguages()` | language.go | The closed set of prose languages (`Language`: tag, name, convention, RTL) |
 | `LookupLanguage(tag)` / `NormalizeLanguage(tag)` | language.go | Resolve a tag, alias, or bare subtag to its canonical language |
 | `Language.Directive()` | language.go | The prose-language line written into scaffolded agent files |
@@ -320,19 +333,13 @@ modules.
 
 ### As a pre-commit hook
 
-Create a file such as `scripts/hooks/pre-commit.go` that imports repogov
-and runs governance checks before each commit:
-
-```go
-// pre-commit.go -- standalone pre-commit hook using repogov.
-```
-
-Pair it with a shell wrapper at `.git/hooks/pre-commit`:
+Save the [minimal CLI](#as-a-minimal-cli) below as `scripts/hooks/pre-commit.go`
+and call it from a shell wrapper at `.git/hooks/pre-commit`:
 
 ```bash
 #!/bin/sh
 droot="$(git rev-parse --show-toplevel)"
-cd "${droot}/scripts/hooks" && exec go run pre-commit.go "${droot}"
+cd "${droot}/scripts/hooks" && exec go run pre-commit.go -root "${droot}"
 ```
 
 ### As a minimal CLI
@@ -382,7 +389,7 @@ func main() {
 | PASS | File within limit or layout rule satisfied |
 | WARN | File at or above warning percentage threshold |
 | FAIL | File over limit or required item missing |
-| SKIP | File not checked: exempt (limit 0); binary (NUL byte in the first 512 bytes, no UTF-16/32 byte order mark -- still held to `max_bytes`); sensitive (`.crt`, `.pem`, `.key`, `.p12`, `.pfx`, `.jks`, never opened); or a symlink or special file (never opened) |
+| SKIP | File not checked: exempt (limit 0; lines still counted, reason in `Action`); binary (NUL byte in the first 512 bytes, no UTF-16/32 byte order mark -- still held to `max_bytes`); sensitive (`.crt`, `.pem`, `.key`, `.p12`, `.pfx`, `.jks`, never opened); or a symlink or special file (never opened) |
 | INFO | Optional layout item present |
 
 ## Exit Codes
@@ -390,7 +397,7 @@ func main() {
 | Code | Meaning |
 |------|---------|
 | `0` | All checks passed (WARN does not fail) |
-| `1` | One or more checks failed (FAIL), or `validate` found an error (with `-json` or `-quiet`, any violation) |
+| `1` | One or more checks failed (FAIL), or `validate` found an error (warnings never fail) |
 | `2` | Usage or configuration error: unknown flag, subcommand or argument; unreadable or invalid config; explicit `-config` not found; unknown `-language` |
 
 ## Development
@@ -401,7 +408,10 @@ make race       # Test with race detector
 make coverage   # Coverage report
 make fmt        # Format code
 make vet        # Run go vet
+make lint       # Run golangci-lint (install it separately)
 make build      # Build CLI binary
+make clean      # Remove the built binary
+make hooks      # Install the pre-commit hook (see docs/git-hooks.md)
 ```
 
 ## License

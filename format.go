@@ -38,7 +38,7 @@ func Summary(results []Result) string {
 			skip++
 		}
 		switch {
-		case r.Limit > 0:
+		case r.Limit > 0 && r.Status != Skip:
 			// Recompute the percentage from Lines/Limit rather than trusting
 			// r.Pct: callers may construct Result literals by hand (see
 			// ExampleSummary) without populating Pct, and the summary must
@@ -51,13 +51,17 @@ func Summary(results []Result) string {
 				fmt.Fprintf(&b, "  [%s] %s (%d / %d, %d%%)\n",
 					r.Status, cleanText(r.Path), r.Lines, r.Limit, pct)
 			}
-		case r.Action != "":
-			// Line-exempt files can still fail a byte limit; show why.
-			fmt.Fprintf(&b, "  [%s] %s (%d / %d) -- %s\n",
-				r.Status, cleanText(r.Path), r.Lines, r.Limit, cleanText(r.Action))
 		default:
-			fmt.Fprintf(&b, "  [%s] %s (%d / %d)\n",
-				r.Status, cleanText(r.Path), r.Lines, r.Limit)
+			// SKIP or no line limit (exempt, binary, never opened): show the
+			// size when counted and the reason, never "(0 / 0)" or a 0%.
+			fmt.Fprintf(&b, "  [%s] %s", r.Status, cleanText(r.Path))
+			if r.Lines > 0 {
+				fmt.Fprintf(&b, " (%d lines)", r.Lines)
+			}
+			if r.Action != "" {
+				fmt.Fprintf(&b, " -- %s", cleanText(r.Action))
+			}
+			b.WriteByte('\n')
 		}
 	}
 	fmt.Fprintf(&b, "\nLimits: %d files | %d pass | %d warn | %d fail | %d skip\n\n",
