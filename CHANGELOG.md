@@ -7,9 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v0.10.0]
+
+### Breaking
+
+- **The built-in limits are a layer under yours, never a replacement.** A `rules` list replaced every built-in rule, so after `init` for one agent the config held only that agent's rules and a second agent's directory fell back to `default` (a 400-line `.claude/rules/*.md` passed against 500 instead of failing against 300); and a built-in `files` entry outranked a rule you wrote (`AGENTS.md` at 400 in `rules` resolved to the built-in 200). For each file the first match now wins among: your `files`, your `rules`, the built-in `files`, the built-in rules, `default` (`max_bytes` layers the same way). Nothing is written to the config to add an agent, so agents sharing a repository never edit it to register themselves. Configs without a `rules` key are unaffected; with a partial `rules` list, files in another agent's directory now get that agent's built-in limit, which can turn a PASS into a WARN or FAIL. `"rules": []` and `"max_bytes": []` still opt out of the built-ins. The `keys.rules` hint says so
+- **A config that is a symlink is refused** (see Security). Replace the link with a copy of the file
+- **A nested `applyTo` no longer satisfies the frontmatter check**; only a top-level key counts. To fix: move `applyTo` to the top level of the frontmatter
+- **A platform named with `-platform` must exist, also next to `-agent all`**; only `-platform all` skips platforms the repository does not use
+- **`node_modules` joins the default `skip_dirs`**, so files in it are no longer checked. A config that lists `skip_dirs` is unaffected
+
 ### Security
 
-- **`LoadConfig` refuses a config that is a symlink, a special file or over 4 MiB**, without reading it. It used `os.ReadFile`, so a pull request could link the config to a secrets file and the YAML parse error, which quotes the offending line, printed the secret to the CI log. `FindConfig` uses `Lstat`, so such a config is found and refused rather than skipped. A symlinked config is no longer supported: copy it instead
+- **`LoadConfig` refuses a config that is a symlink, a special file or over 4 MiB**, without reading it. It used `os.ReadFile`, so a pull request could link the config to a secrets file and the YAML parse error, which quotes the offending line, printed the secret to the CI log. `FindConfig` uses `Lstat`, so such a config is found and refused rather than skipped.
 - **`init` refuses to write through a symlinked directory.** `O_EXCL` guarded only the file itself, so a planted `.claude -> ~/.claude` (or a symlinked `.claude/rules`) made `init` seed files outside the repository. `init` now fails before its first write, naming the link; `update-config` likewise refuses a discovered config in a symlinked `.github/`
 - **`validate` warns when `_agent_hints` differs from the current block** (outdated, or edited, e.g. in a pull request to steer agents); `repogov update-config` restores it. A config without the block is not flagged. New `ConfigHintsModified(path)`
 - `.claude/settings.json` over 1 MiB is refused unread (WARN), like the other agent files; the redundant-rule audit is now indexed rather than pairwise, so a large allow list no longer stalls the check (same findings, same order)
@@ -18,12 +28,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- **The built-in limits are a layer under yours, never a replacement.** A `rules` list replaced every built-in rule, so after `init` for one agent the config held only that agent's rules and a second agent's directory fell back to `default` (a 400-line `.claude/rules/*.md` passed against 500 instead of failing against 300); and a built-in `files` entry outranked a rule you wrote (`AGENTS.md` at 400 in `rules` resolved to the built-in 200). For each file the first match now wins among: your `files`, your `rules`, the built-in `files`, the built-in rules, `default` (`max_bytes` layers the same way). Nothing is written to the config to add an agent, so agents sharing a repository never edit it to register themselves. Configs without a `rules` key are unaffected; with a partial `rules` list, files in another agent's directory now get that agent's built-in limit, which can turn a PASS into a WARN or FAIL. `"rules": []` and `"max_bytes": []` still opt out of the built-ins. The `keys.rules` hint says so
 - **Every SKIP says why** (#21). An exempt file (limit 0) printed `[SKIP] docs/notes/long.md (0 / 0)` whatever its size; it is now counted and prints `[SKIP] docs/notes/long.md (1600 lines) -- exempt (limit 0) by rules[0] (glob "docs/notes/*.md"); over the 500-line default`. Binary and certificate/key files give their reason instead of `(0 / 500, 0%)`. `Result.Lines` and `Result.Action` carry the count and reason; the status is still SKIP, and an exempt file that cannot be read stays SKIP
 - `_agent_hints`: `never` adds "Add Co-authored-by trailers or AI attribution to commits, PRs or files" and names tests and hooks among the checks not to bypass; `exempt` and `keys.rules` say a `rules` glob with limit 0 exempts too. Run `repogov update-config` to refresh an existing config
 - **`init` writes no copy of the built-in limits** into a new config; it wrote the scaffolded agent's `rules`, `files` and `max_bytes`. A copy outranks the built-ins, so a later change to one never reached the repository. For an agent with no rule globs (Zed, Gemini, GitLab) it wrote `"rules": []`, which opted the whole repository out of the built-in rules. If a config generated by an earlier version has an empty `rules` list you did not intend, delete the key
-- `node_modules` joins the default `skip_dirs`. A config that lists `skip_dirs` is unaffected
-- `-platform all` skips platforms the repository does not use, as `-agent all` does; it failed every repository without `.gitlab/`. A platform named without `all` must exist, also next to `-agent all`
+- `-platform all` skips platforms the repository does not use, as `-agent all` does; it failed every repository without `.gitlab/`
 - CI runs `repogov` on the repository with the code under review
 
 ### Fixed
@@ -31,7 +39,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`limits` scanned nothing, and passed, when the repository directory itself was named like a `skip_dirs` entry** (a checkout called `workflows` or `vendor`) or when `-root` was a symlink or Windows junction. `skip_dirs` now applies only below the root, and a linked root is resolved; links below it are still never followed. The pitfall checks and the root layout had the same linked-root gap
 - `-platform root` applied its lowercase rule to every file in the subdirectories it only recognizes (`docs/`, `src/`, ...), so ordinary repositories failed; it now covers files at the root itself, with common names such as `Dockerfile` and `Cargo.toml` exempt. The contents of any `NoCreate` directory without a glob are likewise not name-checked
 - `-platform github` no longer reports Copilot's files, including the `copilot-instructions.md` its own `init` creates, as unexpected; that file no longer links to a `.github/rules/` that does not exist
-- Frontmatter checks: a quoted `"applyTo"` key is recognized, a nested one no longer counts, and a line too long to read is reported as such rather than as an unclosed block (lines up to 1 MiB are read)
+- Frontmatter checks: a quoted `"applyTo"` key is recognized, and a line too long to read is reported as such rather than as an unclosed block (lines up to 1 MiB are read)
 - A directory named like a required root file (`GEMINI.md/`) no longer satisfies the requirement
 - `LayoutSchema.Dirs` keys with a slash (`a/b`) match on Windows
 - `validate` and layout minimum counts report in the same order on every run
@@ -137,5 +145,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Earlier releases are described on the [GitHub releases](https://github.com/nicholashoule/repogov/releases) page.
 
-[Unreleased]: https://github.com/nicholashoule/repogov/compare/v0.9.0...HEAD
+[Unreleased]: https://github.com/nicholashoule/repogov/compare/v0.10.0...HEAD
+[v0.10.0]: https://github.com/nicholashoule/repogov/compare/v0.9.0...v0.10.0
 [v0.9.0]: https://github.com/nicholashoule/repogov/compare/v0.8.0...v0.9.0
