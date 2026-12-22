@@ -2,6 +2,8 @@ package main
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -43,5 +45,19 @@ func TestRun_JSONEmptyResultsAreArrays(t *testing.T) {
 	}
 	if string(out["cursor"]) != "[]" {
 		t.Errorf("layout cursor = %s, want []", out["cursor"])
+	}
+}
+
+// TestWebsiteListsEveryAgent keeps the agent table in site/index.html in step
+// with the presets.
+func TestWebsiteListsEveryAgent(t *testing.T) {
+	page, err := os.ReadFile(filepath.Join("..", "..", "site", "index.html"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, agent := range allAgentSchemas() {
+		if !strings.Contains(string(page), "<td><code>"+agent.name+"</code></td>") {
+			t.Errorf("the agent table in site/index.html has no row for %q", agent.name)
+		}
 	}
 }

@@ -1,0 +1,59 @@
+<!doctype html>
+<!--
+  Source of site/images/social-card.png, the 1200x630 preview that link
+  unfurls (og:image) show. It lives here, outside site/, so it is never
+  published as a page. After editing, regenerate the PNG from the repo root:
+
+    google-chrome --headless=new --hide-scrollbars --force-device-scale-factor=1 \
+      --window-size=1200,630 --screenshot=site/images/social-card.png \
+      "file://$PWD/tools/site/social-card.html"
+
+  Keep it free of emoji glyphs: a renderer without a color emoji font draws
+  empty boxes, and the repository's own audit rejects literal emoji.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>social card</title>
+<style>
+  html, body { margin: 0; width: 1200px; height: 630px; overflow: hidden; }
+  body {
+    background: #0f1419;
+    color: #e6edf3;
+    font-family: "Noto Sans", system-ui, sans-serif;
+    display: flex; flex-direction: column; justify-content: space-between;
+    padding: 72px 80px 60px; box-sizing: border-box;
+    border-top: 10px solid #22d3ee;
+  }
+  .top { display: flex; align-items: center; justify-content: space-between; gap: 24px; }
+  .brand { display: flex; align-items: center; gap: 18px; font-size: 34px; font-weight: 700; letter-spacing: -0.01em; }
+  h1 { font-size: 66px; line-height: 1.08; letter-spacing: -0.03em; margin: 40px 0 22px; font-weight: 800; }
+  p { font-size: 29px; line-height: 1.4; color: #9aa7b4; margin: 0; max-width: 980px; }
+  code {
+    align-self: flex-start; white-space: nowrap;
+    font-family: "Liberation Mono", ui-monospace, monospace; font-size: 26px;
+    background: #1b242d; border: 1px solid #26313c; border-radius: 10px; padding: 12px 18px; color: #dbe4ec;
+  }
+  code i { color: #f87171; font-style: normal; }
+  .url { font-size: 24px; color: #9aa7b4; white-space: nowrap; }
+</style>
+</head>
+<body>
+  <div>
+    <div class="top">
+      <div class="brand">
+        <svg viewBox="0 0 24 24" width="52" height="52" aria-hidden="true">
+          <rect x="4" y="1.8" width="16" height="20.4" rx="2.4" fill="none" stroke="#e6edf3" stroke-width="1.8"/>
+          <path d="M8 6.6h8M8 10.4h8" fill="none" stroke="#e6edf3" stroke-width="1.6" stroke-linecap="round"/>
+          <path d="M1.4 15.6h21.2" stroke="#22d3ee" stroke-width="2.4" stroke-linecap="round"/>
+        </svg>
+        repogov
+      </div>
+      <span class="url">nicholashoule.github.io/repogov</span>
+    </div>
+    <h1>Repository governance for AI coding agents</h1>
+    <p>Keep agent instructions short, valid, and where agents look for them.</p>
+  </div>
+  <code>[<i>FAIL</i>] .claude/rules/testing.md (340 / 300, 113%)</code>
+</body>
+</html>

@@ -8,6 +8,8 @@
 
 A dependency-free Go library and CLI for repository governance: enforce line and byte limits on files, and validate or scaffold layouts for AI coding agents (Copilot, Cursor, Windsurf, Claude, Kiro, Gemini CLI/Antigravity, Continue, Cline, Roo Code, JetBrains AI Assistant, Zed AI), GitHub, GitLab, Bitbucket, and the repository root.
 
+The [project website](https://nicholashoule.github.io/repogov/) gives a one-page tour.
+
 ## Features
 
 - **Line and byte limits** -- configurable per file, per glob, and by default,
@@ -402,6 +404,7 @@ make fmt        # Format code
 make vet        # Run go vet
 make lint       # Run golangci-lint (install it separately)
 make build      # Build CLI binary
+make site       # Check the website (see docs/website.md)
 make clean      # Remove the built binary
 make hooks      # Install the pre-commit hook (see docs/git-hooks.md)
 ```

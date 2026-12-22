@@ -1,4 +1,4 @@
-.PHONY: test race coverage fmt vet lint build clean hooks
+.PHONY: test race coverage fmt vet lint build clean hooks site
 
 # Run all tests
 test:
@@ -27,6 +27,10 @@ lint:
 # Build CLI binary
 build:
 	go build -o repogov ./cmd/repogov/
+
+# Check the website: its page and every file it references
+site:
+	go run ./tools/site
 
 # Clean build artifacts (cross-platform: rm -f is Unix-only and breaks
 # under cmd.exe; Make execs `go` directly so tools/xplat has no shell.)

@@ -1,0 +1,116 @@
+# Publish site/ to GitHub Pages when main changes it, or when started by hand; pull
+# requests only run the check. Releases are separate (release.yml): neither waits for
+# the other. See docs/website.md.
+# Pages must be enabled once in Settings > Pages with "GitHub Actions" as the source.
+name: Pages
+
+on:
+  push:
+    branches: [main]
+    paths: ["site/**", "tools/site/**", ".github/workflows/pages.yml"]
+  pull_request:
+    paths: ["site/**", "tools/site/**", ".github/workflows/pages.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Check the site
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version: stable
+          cache: false
+
+      - name: Check the page and the files it references
+        run: go run ./tools/site
+
+  deploy:
+    name: Deploy
+    needs: check
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # Job permissions replace the workflow's, so contents: read is repeated.
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.retry.outputs.page_url || steps.deployment.outputs.page_url }}
+    # On the job, not the workflow, so pull request checks cannot cancel a queued deploy.
+    concurrency:
+      group: pages-deploy
+      cancel-in-progress: false
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+
+      - name: Check that Pages is enabled
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! gh api "repos/$GITHUB_REPOSITORY/pages" --jq .build_type >"$RUNNER_TEMP/pages" 2>"$RUNNER_TEMP/pages-error"; then
+            if grep -q 'HTTP 404' "$RUNNER_TEMP/pages-error"; then
+              echo "::error::GitHub Pages is not enabled for $GITHUB_REPOSITORY. In Settings > Pages, set Source to \"GitHub Actions\", then rerun this workflow."
+            else
+              echo "::error::Could not read the Pages settings: $(cat "$RUNNER_TEMP/pages-error")"
+            fi
+            exit 1
+          fi
+          if [[ $(cat "$RUNNER_TEMP/pages") != workflow ]]; then
+            echo "::error::GitHub Pages is set to deploy from a branch, which publishes the repository root, not site/. In Settings > Pages, set Source to \"GitHub Actions\", then rerun this workflow."
+            exit 1
+          fi
+
+      - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
+
+      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          path: site
+
+      # GitHub may not list the artifact yet in the second after its upload, and
+      # the deployment then fails with "No artifacts named github-pages were
+      # found". Try once more; a lasting fault fails the second time too.
+      - id: deployment
+        continue-on-error: true
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+
+      - name: Wait before the second try
+        if: steps.deployment.outcome == 'failure'
+        run: sleep 15
+
+      - id: retry
+        if: steps.deployment.outcome == 'failure'
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+
+      # The CDN may lag the deployment, so retry until the served page matches byte for byte.
+      - name: Check that the page is served
+        env:
+          PAGE_URL: ${{ steps.retry.outputs.page_url || steps.deployment.outputs.page_url }}
+        run: |
+          want=$(sha256sum site/index.html | cut -d' ' -f1)
+          for attempt in $(seq 1 12); do
+            got=$(curl -fsSL --proto '=https' --max-time 10 -H 'Cache-Control: no-cache' "$PAGE_URL" | sha256sum | cut -d' ' -f1)
+            if [[ $got == "$want" ]]; then
+              echo "served: $PAGE_URL"
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "::error::$PAGE_URL did not serve the page just deployed within four minutes"
+          exit 1
