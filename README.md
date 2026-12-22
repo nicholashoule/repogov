@@ -6,18 +6,14 @@
 [![License](https://img.shields.io/github/license/nicholashoule/repogov)](LICENSE)
 [![Zero Dependencies](https://img.shields.io/badge/dependencies-none-brightgreen)](go.mod)
 
-A dependency-free Go library and CLI for repository governance: enforce file-length limits and validate or scaffold AI-agent-ready directory layouts for Copilot, Cursor, Windsurf, Claude, Kiro, Gemini CLI, Continue, Cline, Roo Code, JetBrains AI Assistant, Zed AI, GitLab, and common repository root conventions.
+A dependency-free Go library and CLI for repository governance: enforce line and byte limits on files, and validate or scaffold layouts for AI coding agents (Copilot, Cursor, Windsurf, Claude, Kiro, Gemini CLI/Antigravity, Continue, Cline, Roo Code, JetBrains AI Assistant, Zed AI), GitHub, GitLab, Bitbucket, and the repository root.
 
 ## Features
 
-- **Line-count limits** -- configurable per-file, per-glob, and default
-  limits with PASS/WARN/FAIL/SKIP classification
-- **Layout governance** -- schema-based validation of `.github/`, `.cursor/`,
-  `.windsurf/`, `.claude/`, `.kiro/`, `.continue/`, `.clinerules/`, `.roo/`,
-  `.aiassistant/`, `.gitlab/`, and repository root directory structure
-- **Platform presets** -- built-in rules for Copilot, Cursor, Windsurf, Claude,
-  Kiro, Gemini CLI, Continue, Cline, Roo Code, JetBrains AI Assistant, Zed AI,
-  GitLab, and root conventions
+- **Line and byte limits** -- configurable per file, per glob, and by default,
+  with PASS/WARN/FAIL/SKIP classification
+- **Layout governance** -- a built-in preset for each agent and platform above
+  (`Default*Layout()` in [Public API](#public-api)), or your own schema
 - **Seeded rule files** -- `init` scaffolds a curated set of scoped rule templates
   (general, memory, codereview, governance, security, testing, and more) into each
   platform's rules directory; existing files are never overwritten (the one in-place
@@ -27,7 +23,6 @@ A dependency-free Go library and CLI for repository governance: enforce file-len
   add the markers around the `## Context` section to opt in)
 - **Prose language** -- a `language` key (BCP 47 tag such as `en-US`) that every
   scaffolded agent instruction file states, so AI agents write docs and comments in it
-- **Zero dependencies** -- pure stdlib, no external imports
 - **Cross-platform** -- works on Windows, Linux, and macOS
 
 ## Installation
@@ -80,9 +75,6 @@ func main() {
 ### As a CLI
 
 ```bash
-# Go run (Copilot - init)
-go run github.com/nicholashoule/repogov/cmd/repogov@latest -agent copilot init
-
 # Check line limits (defaults to .md and .mdc files)
 repogov -root . limits
 
